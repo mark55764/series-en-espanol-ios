@@ -1,0 +1,11 @@
+.DS_Store
+Generated/
+*.xcodeproj/
+build/
+DerivedData/
+Payload/
+*.ipa
+herramientas/
+xcodegen.zip
+build.log
+NOTAS-TRABAJO.md

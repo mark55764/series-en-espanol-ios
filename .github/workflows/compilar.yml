@@ -1,0 +1,90 @@
+name: Compilar app
+
+on:
+  push:
+    branches: [main]
+  workflow_dispatch:
+
+permissions:
+  contents: write
+
+concurrency:
+  group: compilar
+  cancel-in-progress: false
+
+jobs:
+  ipa:
+    runs-on: macos-26
+    timeout-minutes: 40
+    env:
+      VERSION: 1.0.${{ github.run_number }}
+      BUILD: ${{ github.run_number }}
+    steps:
+      - uses: actions/checkout@v7
+
+      - name: Ver Xcode
+        run: |
+          ls -d /Applications/Xcode*.app || true
+          xcode-select -p
+          xcodebuild -version
+          xcodebuild -showsdks | grep -i iphoneos
+
+      - name: Instalar XcodeGen
+        run: |
+          curl -fsSL -o xcodegen.zip https://github.com/yonaskolb/XcodeGen/releases/download/2.49.0/xcodegen.zip
+          unzip -q xcodegen.zip -d herramientas
+          echo "$PWD/herramientas/xcodegen/bin" >> "$GITHUB_PATH"
+
+      - name: Generar proyecto
+        run: |
+          xcodegen --version
+          xcodegen generate
+
+      - name: Compilar (sin firmar; SideStore la firma en el iPhone)
+        run: |
+          set -o pipefail
+          xcodebuild \
+            -project SeriesEnEspanol.xcodeproj \
+            -target SeriesEnEspanol \
+            -configuration Release \
+            -sdk iphoneos \
+            SYMROOT="$PWD/build" \
+            MARKETING_VERSION="$VERSION" \
+            CURRENT_PROJECT_VERSION="$BUILD" \
+            CODE_SIGNING_ALLOWED=NO \
+            CODE_SIGNING_REQUIRED=NO \
+            CODE_SIGN_IDENTITY="" \
+            build 2>&1 | tee build.log | grep -E "error:|warning:|BUILD (SUCCEEDED|FAILED)|\*\* " || true
+          test -d build/Release-iphoneos/SeriesEnEspanol.app || { echo "No se generó la app"; grep -E "error" build.log | head -80; exit 1; }
+
+      - name: Armar IPA
+        run: |
+          APP=build/Release-iphoneos/SeriesEnEspanol.app
+          /usr/libexec/PlistBuddy -c "Print :CFBundleShortVersionString" "$APP/Info.plist"
+          /usr/libexec/PlistBuddy -c "Print :CFBundleVersion" "$APP/Info.plist"
+          rm -rf Payload && mkdir Payload
+          cp -R "$APP" Payload/
+          rm -rf Payload/SeriesEnEspanol.app/_CodeSignature
+          ditto -c -k --sequesterRsrc --keepParent Payload SeriesEnEspanol.ipa
+          ls -l SeriesEnEspanol.ipa
+          python3 .github/scripts/fuente.py SeriesEnEspanol.ipa apps.json
+
+      - uses: actions/upload-artifact@v7
+        if: always()
+        with:
+          name: SeriesEnEspanol-${{ env.VERSION }}
+          path: |
+            SeriesEnEspanol.ipa
+            apps.json
+            build.log
+          if-no-files-found: warn
+
+      - name: Publicar versión
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          gh release create "v$VERSION" SeriesEnEspanol.ipa apps.json \
+            --repo "$GITHUB_REPOSITORY" \
+            --title "Series en español $VERSION" \
+            --notes "App para instalar con SideStore. Tocá SeriesEnEspanol.ipa o agregá la fuente apps.json en SideStore." \
+            --latest

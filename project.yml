@@ -1,0 +1,51 @@
+name: SeriesEnEspanol
+options:
+  bundleIdPrefix: io.github.mark55764
+  deploymentTarget:
+    iOS: "26.0"
+  createIntermediateGroups: true
+settings:
+  base:
+    SWIFT_VERSION: "5.0"
+    SWIFT_STRICT_CONCURRENCY: minimal
+    MARKETING_VERSION: "1.0"
+    CURRENT_PROJECT_VERSION: "1"
+targets:
+  SeriesEnEspanol:
+    type: application
+    platform: iOS
+    sources:
+      - path: Sources
+      - path: Resources
+    info:
+      path: Generated/Info.plist
+      properties:
+        CFBundleDisplayName: "Series en español"
+        CFBundleName: "Series en español"
+        CFBundleShortVersionString: "$(MARKETING_VERSION)"
+        CFBundleVersion: "$(CURRENT_PROJECT_VERSION)"
+        CFBundleDevelopmentRegion: es
+        LSRequiresIPhoneOS: true
+        UILaunchScreen:
+          UIColorName: ""
+        UIBackgroundModes:
+          - audio
+        UIRequiredDeviceCapabilities:
+          - arm64
+        UISupportedInterfaceOrientations:
+          - UIInterfaceOrientationPortrait
+        UIUserInterfaceStyle: Dark
+        ITSAppUsesNonExemptEncryption: false
+        NSMicrophoneUsageDescription: "Series en español escucha por el micrófono el diálogo del episodio para escribir los subtítulos en español. El audio no sale del iPhone."
+        NSSpeechRecognitionUsageDescription: "El reconocimiento de voz se hace dentro del iPhone para convertir el diálogo en texto y traducirlo al español."
+    settings:
+      base:
+        PRODUCT_BUNDLE_IDENTIFIER: io.github.mark55764.seriesenespanol
+        PRODUCT_NAME: SeriesEnEspanol
+        TARGETED_DEVICE_FAMILY: "1"
+        ASSETCATALOG_COMPILER_APPICON_NAME: AppIcon
+        ENABLE_PREVIEWS: NO
+        CODE_SIGNING_ALLOWED: NO
+        CODE_SIGNING_REQUIRED: NO
+        CODE_SIGN_IDENTITY: ""
+        DEVELOPMENT_TEAM: ""

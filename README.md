@@ -5,7 +5,7 @@ App nativa para iPhone que pone **subtítulos en español** a los episodios de *
 Escucha el diálogo por el micrófono, lo reconoce con el reconocimiento de voz de Apple (`SpeechAnalyzer`) y lo traduce con el traductor de Apple (`Translation`), todo **dentro del iPhone**. Los subtítulos aparecen en una ventanita flotante (Imagen en imagen) encima de DramaBox. **No graba ni comparte la pantalla** y el audio no sale del teléfono.
 
 - Requiere iOS 26 o más nuevo (pensada para iOS 27).
-- Se instala con SideStore: página con botones https://mark55764.github.io/series-en-espanol-ios/ y guía **[INSTALAR.md](INSTALAR.md)**.
+- Se instala con SideStore: ver **[INSTALAR.md](INSTALAR.md)**. En `docs/` hay una página con botones lista para GitHub Pages (Settings › Pages › rama `main`, carpeta `/docs`).
 - Descarga directa del IPA: https://github.com/mark55764/series-en-espanol-ios/releases/latest/download/SeriesEnEspanol.ipa
 - Fuente para SideStore: https://github.com/mark55764/series-en-espanol-ios/releases/latest/download/apps.json
 

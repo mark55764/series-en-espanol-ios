@@ -2,8 +2,6 @@
 
 Esta app es nativa: se instala como una app de verdad (no es un acceso directo de Safari). Escucha el episodio por el micrófono, reconoce la voz y traduce **dentro del iPhone**, y muestra los subtítulos en una **ventanita flotante encima de DramaBox**. **No graba ni comparte la pantalla.**
 
-**Página con botones para tocar desde el iPhone:** https://mark55764.github.io/series-en-espanol-ios/
-
 Como no está en el App Store, se instala gratis con **SideStore**, que firma la app con tu Apple ID. La primera vez lleva unos 20 minutos. Necesitás Wi-Fi.
 
 ## Antes de empezar: un Apple ID aparte
@@ -39,8 +37,11 @@ Con LocalDevVPN conectada, abrí en Safari del iPhone uno de estos links:
 - **Instalar directo:** `sidestore://install?url=https://github.com/mark55764/series-en-espanol-ios/releases/latest/download/SeriesEnEspanol.ipa`
 - **O agregar la fuente** (así SideStore te avisa cuando haya versión nueva): `sidestore://source?url=https://github.com/mark55764/series-en-espanol-ios/releases/latest/download/apps.json`
 
-Si el link no abre SideStore: en SideStore andá a **Sources > +** y pegá
+**La forma más segura:** abrí SideStore, andá a **Sources**, tocá **+** y pegá esta dirección:
 `https://github.com/mark55764/series-en-espanol-ios/releases/latest/download/apps.json`
+Después buscá «Series en español» en esa fuente y tocá **Get / Free**.
+
+**Otra forma:** descargá el archivo en Safari desde https://github.com/mark55764/series-en-espanol-ios/releases/latest/download/SeriesEnEspanol.ipa (se guarda en Archivos > Descargas) y en SideStore andá a **My Apps**, tocá **+** y elegí `SeriesEnEspanol.ipa`.
 
 ## Paso 5. Primera vez dentro de la app
 

@@ -1,0 +1,74 @@
+<!doctype html>
+<html lang="es">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<meta name="color-scheme" content="dark">
+<title>Instalar Series en español</title>
+<link rel="apple-touch-icon" href="icono.png">
+<style>
+  :root { --coral: #F8856E; --tarjeta: #1c1c1e; --suave: #9e9ea3; }
+  * { box-sizing: border-box; }
+  body { margin: 0; background: #000; color: #fff; font: 17px/1.45 -apple-system, BlinkMacSystemFont, "Helvetica Neue", sans-serif; }
+  main { max-width: 560px; margin: 0 auto; padding: 28px 20px 48px; }
+  img.icono { width: 72px; height: 72px; border-radius: 18px; }
+  h1 { font-size: 34px; margin: 14px 0 6px; }
+  p.sub { color: var(--suave); margin: 0 0 24px; font-size: 19px; }
+  .paso { background: var(--tarjeta); border-radius: 20px; padding: 18px; margin: 14px 0; }
+  .paso h2 { font-size: 19px; margin: 0 0 6px; display: flex; gap: 10px; align-items: center; }
+  .num { background: var(--coral); color: #000; border-radius: 50%; width: 28px; height: 28px; display: inline-flex; align-items: center; justify-content: center; font-size: 15px; flex: none; }
+  .paso p { margin: 6px 0; color: #e5e5ea; }
+  .paso small { color: var(--suave); display: block; margin-top: 6px; }
+  a.boton { display: block; text-align: center; text-decoration: none; background: var(--coral); color: #000; font-weight: 700; padding: 15px; border-radius: 14px; margin-top: 12px; font-size: 18px; }
+  a.boton.gris { background: #2c2c2e; color: #fff; font-weight: 600; }
+  .alerta { color: var(--coral); font-weight: 600; }
+  code { background: #2c2c2e; padding: 2px 6px; border-radius: 6px; font-size: 14px; word-break: break-all; }
+  footer { color: var(--suave); font-size: 14px; margin-top: 26px; }
+</style>
+</head>
+<body>
+<main>
+  <img class="icono" src="icono.png" alt="">
+  <h1>Series en español</h1>
+  <p class="sub">Subtítulos en español sobre DramaBox. Escucha por el micrófono y traduce dentro del iPhone, sin grabar la pantalla.</p>
+
+  <div class="paso">
+    <h2><span class="num">1</span>Apple ID aparte</h2>
+    <p>Creá un Apple ID nuevo solo para esto. Tu cuenta principal no se toca y no se paga nada.</p>
+    <a class="boton gris" href="https://account.apple.com/">Crear Apple ID</a>
+  </div>
+
+  <div class="paso">
+    <h2><span class="num">2</span>Instalar LocalDevVPN</h2>
+    <p>Gratis, del App Store. Abrila y aceptá agregar la VPN.</p>
+    <a class="boton gris" href="https://apps.apple.com/app/localdevvpn/id6755608044">Abrir en el App Store</a>
+  </div>
+
+  <div class="paso">
+    <h2><span class="num">3</span>Instalar SideStore con SideInstaller</h2>
+    <p>Seguí las instrucciones de la página oficial. Cuando pida Apple ID, usá el nuevo.</p>
+    <p>En iOS 27: Ajustes › Privacidad y seguridad › Modo de desarrollador › activar, y después «Vincular con SideInstaller».</p>
+    <p class="alerta">Solo sideinstaller.net. La página sideinstaller.com es falsa.</p>
+    <a class="boton gris" href="https://sideinstaller.net/">Abrir sideinstaller.net</a>
+    <small>Cuando SideStore ya esté instalado y con tu Apple ID nuevo, borrá SideInstaller y su perfil (Ajustes › General › VPN y gestión de dispositivos).</small>
+  </div>
+
+  <div class="paso">
+    <h2><span class="num">4</span>Instalar Series en español</h2>
+    <p>Con LocalDevVPN conectada, tocá:</p>
+    <a class="boton" href="sidestore://install?url=https://github.com/mark55764/series-en-espanol-ios/releases/latest/download/SeriesEnEspanol.ipa">Instalar en SideStore</a>
+    <a class="boton gris" href="sidestore://source?url=https://github.com/mark55764/series-en-espanol-ios/releases/latest/download/apps.json">Agregar la fuente (avisa de versiones nuevas)</a>
+    <small>Si los botones no abren SideStore: en SideStore › Sources › +, pegá<br><code>https://github.com/mark55764/series-en-espanol-ios/releases/latest/download/apps.json</code></small>
+  </div>
+
+  <div class="paso">
+    <h2><span class="num">5</span>Usarla</h2>
+    <p>Abrí la app, tocá «Preparar chino y español» con Wi-Fi y después Empezar. Abrí DramaBox con el parlante (sin auriculares): los subtítulos aparecen en la ventanita flotante.</p>
+    <p>Cada 7 días abrí SideStore con LocalDevVPN y tocá «Refresh All» para que no venza.</p>
+  </div>
+
+  <a class="boton gris" href="https://github.com/mark55764/series-en-espanol-ios/blob/main/INSTALAR.md">Guía completa</a>
+  <footer>Todo pasa dentro del iPhone: no graba ni comparte la pantalla y el audio no sale del teléfono.</footer>
+</main>
+</body>
+</html>

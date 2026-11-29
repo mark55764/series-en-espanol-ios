@@ -35,12 +35,15 @@ final class AppModel: ObservableObject {
         static let showOriginal = "mostrarOriginal"
         static let holdSeconds = "segundosEnPantalla"
         static let liveDrafts = "traducirMientrasHablan"
+        static let dubbingEnabled = "doblajeEnEspanol"
     }
 
     private struct Job {
         let seq: Int
         let text: String
         let isFinal: Bool
+        let recognizedAt: ContinuousClock.Instant
+        let previousOriginal: String?
     }
 
     // MARK: - Ajustes
@@ -75,6 +78,13 @@ final class AppModel: ObservableObject {
         didSet { defaults.set(liveDrafts, forKey: Keys.liveDrafts) }
     }
 
+    @Published var dubbingEnabled: Bool {
+        didSet {
+            defaults.set(dubbingEnabled, forKey: Keys.dubbingEnabled)
+            if !dubbingEnabled { dubbing.stop() }
+        }
+    }
+
     // MARK: - Estado
 
     @Published private(set) var phase: ListeningPhase = .idle {
@@ -93,6 +103,7 @@ final class AppModel: ObservableObject {
     private let engine = LiveEngine()
     private let translator = LiveTranslator()
     private let synthesizer = AVSpeechSynthesizer()
+    private let dubbing = SpanishDubbing()
     private let defaults = UserDefaults.standard
 
     private var sequence = 0
@@ -100,6 +111,7 @@ final class AppModel: ObservableObject {
     private var generation = 0
     private var finalQueue: [Job] = []
     private var pendingDraft: Job?
+    private var previousFinal: (text: String, time: ContinuousClock.Instant)?
     private var isTranslating = false
     private var draftText: String?
     private var draftTimer: Task<Void, Never>?
@@ -117,7 +129,14 @@ final class AppModel: ObservableObject {
         showOriginal = stored.object(forKey: Keys.showOriginal) as? Bool ?? true
         holdSeconds = stored.object(forKey: Keys.holdSeconds) as? Double ?? 5
         liveDrafts = stored.object(forKey: Keys.liveDrafts) as? Bool ?? true
+        dubbingEnabled = stored.bool(forKey: Keys.dubbingEnabled)
 
+        dubbing.onSpeakingChanged = { [weak self] speaking in
+            self?.engine.setDubbingActive(speaking)
+        }
+        dubbing.onMessage = { [weak self] message in
+            self?.status = message
+        }
         engine.onUpdate = { [weak self] update in
             self?.handle(update)
         }
@@ -292,6 +311,7 @@ final class AppModel: ObservableObject {
     func pause() {
         guard phase == .listening else { return }
         engine.isPaused = true
+        synthesizer.stopSpeaking(at: .immediate)
         pip.paused = true
         phase = .paused
         status = "En pausa. Tocá Seguir (o ▶ en la ventanita)."
@@ -326,6 +346,7 @@ final class AppModel: ObservableObject {
             if phase == .idle { await startListening() }
             if phase == .paused { resume() }
             guard phase == .listening else { return }
+            resetSubtitleState()
             let utterance = AVSpeechUtterance(string: language.samplePhrase)
             utterance.voice = AVSpeechSynthesisVoice(language: language.sampleVoice)
             utterance.rate = AVSpeechUtteranceDefaultSpeechRate * 0.9
@@ -375,6 +396,7 @@ final class AppModel: ObservableObject {
             status = "No pude empezar a escuchar: \(error.localizedDescription)"
             return
         }
+        dubbing.sessionDidStart()
         phase = .listening
         engine.isPaused = false
         pip.paused = false
@@ -424,6 +446,8 @@ final class AppModel: ObservableObject {
 
     private func languageChanged() {
         resetSubtitleState()
+        synthesizer.stopSpeaking(at: .immediate)
+        engine.isPaused = true
         preparation = .checking
         Task {
             await refreshPreparation()
@@ -442,7 +466,7 @@ final class AppModel: ObservableObject {
     // MARK: - Subtítulos (uno por vez, en orden)
 
     private func handle(_ update: LiveEngine.Update) {
-        guard phase == .listening else { return }
+        guard phase == .listening, !engine.isPaused else { return }
         let text = update.text.trimmingCharacters(in: .whitespacesAndNewlines)
         guard !text.isEmpty else { return }
         if update.isFinal {
@@ -452,7 +476,11 @@ final class AppModel: ObservableObject {
             pendingDraft = nil
             lastDraftText = ""
             sequence += 1
-            finalQueue.append(Job(seq: sequence, text: text, isFinal: true))
+            let now = ContinuousClock.now
+            let previous = previousFinal.flatMap { $0.time.duration(to: now) <= .seconds(20) ? $0.text : nil }
+            finalQueue.append(Job(seq: sequence, text: text, isFinal: true,
+                                  recognizedAt: now, previousOriginal: previous))
+            previousFinal = (text, now)
             pump()
         } else if liveDrafts, text.count >= 2 {
             queueDraft(text)
@@ -483,7 +511,8 @@ final class AppModel: ObservableObject {
         lastDraftText = text
         lastDraftTime = Date()
         sequence += 1
-        pendingDraft = Job(seq: sequence, text: text, isFinal: false)
+        pendingDraft = Job(seq: sequence, text: text, isFinal: false,
+                           recognizedAt: .now, previousOriginal: nil)
         pump()
     }
 
@@ -501,12 +530,14 @@ final class AppModel: ObservableObject {
         }
         isTranslating = true
         let currentGeneration = generation
+        let priorTranslation = history.first.flatMap { $0.original == job.previousOriginal ? $0.spanish : nil }
         Task { [weak self] in
             guard let self else { return }
             var spanish: String?
             var failure: String?
             do {
-                spanish = try await self.translator.translate(job.text)
+                spanish = try await self.translator.translate(job.text, previousOriginal: job.previousOriginal,
+                                                               previousSpanish: priorTranslation)
             } catch {
                 failure = error.localizedDescription
             }
@@ -521,6 +552,9 @@ final class AppModel: ObservableObject {
         let translated = spanish?.trimmingCharacters(in: .whitespacesAndNewlines) ?? ""
         if job.isFinal {
             addToHistory(original: job.text, spanish: translated)
+            if dubbingEnabled, phase == .listening, !translated.isEmpty {
+                dubbing.enqueueFinal(translated, recognizedAt: job.recognizedAt)
+            }
         }
         // Nunca mostrar algo más viejo que lo que ya está en pantalla.
         guard job.seq > lastShownSequence else { return }
@@ -558,6 +592,8 @@ final class AppModel: ObservableObject {
 
     private func resetSubtitleState() {
         generation += 1
+        dubbing.stop()
+        previousFinal = nil
         finalQueue.removeAll()
         pendingDraft = nil
         draftText = nil

@@ -68,17 +68,18 @@ Después buscá «Series en español» en esa fuente y tocá **Get / Free**.
 ## Paso 6. Primera vez dentro de la app
 
 1. Abrí **Series en español**.
-2. Elegí **Chino** o **Inglés** y tocá **«Preparar chino y español»** (con Wi-Fi). Aceptá la descarga del iPhone. Después funciona sin internet.
+2. Elegí **Chino** o **Inglés** y tocá **Preparar** para ese idioma y español (con Wi-Fi). Aceptá la descarga del iPhone. Después funciona sin internet.
 3. Tocá **Empezar** y aceptá el permiso del **micrófono** (y el de reconocimiento de voz).
-4. Tocá **Probar**: el iPhone dice una frase y tienen que aparecer los subtítulos en español.
+4. Activá **Doblaje en español** y tocá **Probar**. El iPhone dice una frase en el idioma elegido. Comprobá que aparezca el subtítulo y que después se escuche esa frase en español.
 
 ## Cómo se usa con DramaBox
 
 1. En Series en español tocá **Empezar**. Se abre la **ventanita flotante** con los subtítulos.
 2. Abrí **DramaBox** y poné el episodio **con el parlante del iPhone, sin auriculares**, con el volumen a más de la mitad.
 3. La ventanita queda encima de DramaBox. Podés moverla, agrandarla con dos dedos o esconderla al costado.
-4. **⏸** en la ventanita pausa los subtítulos, **▶** los sigue.
-5. Para terminar, volvé a la app y tocá **Detener**.
+4. Con **Doblaje en español** activo, escuchás la traducción después de cada frase reconocida. El audio original sigue sonando. Mientras habla la voz española, el micrófono puede perder parte de la siguiente frase. Para seguir sólo con subtítulos, apagá el doblaje.
+5. **⏸** en la ventanita pausa la escucha y el doblaje. Tocá **▶** para seguir.
+6. Para terminar, volvé a la app y tocá **Detener**.
 
 ## Cada 7 días: renovar
 

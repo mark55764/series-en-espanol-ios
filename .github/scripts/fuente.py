@@ -13,7 +13,7 @@ base = f"https://github.com/{repo}"
 icon = f"https://raw.githubusercontent.com/{repo}/main/Resources/Assets.xcassets/AppIcon.appiconset/AppIcon-1024.png"
 
 descripcion = (
-    "Subtítulos en español para los episodios de DramaBox, en chino o en inglés. "
+    "Subtítulos y doblaje en español para los episodios de DramaBox en chino o en inglés. "
     "Escucha por el micrófono, reconoce la voz y traduce dentro del iPhone, sin grabar ni compartir la pantalla. "
     "Los subtítulos aparecen en una ventanita flotante encima de DramaBox."
 )
@@ -32,7 +32,7 @@ source = {
             "name": "Series en español",
             "bundleIdentifier": "io.github.mark55764.seriesenespanol",
             "developerName": "Marcos Levi",
-            "subtitle": "Subtítulos en español para DramaBox",
+            "subtitle": "Subtítulos y doblaje para DramaBox",
             "localizedDescription": descripcion,
             "iconURL": icon,
             "tintColor": "#F8856E",

@@ -38,9 +38,30 @@ final class LiveTranslator {
         target = nil
     }
 
-    func translate(_ text: String) async throws -> String {
+    func translate(_ text: String, previousOriginal: String? = nil, previousSpanish: String? = nil) async throws -> String {
         guard let session else { throw TranslatorError.notConfigured }
+        if let context = SubtitleTranslationContext(previousOriginal: previousOriginal, previousSpanish: previousSpanish, current: text) {
+            let current = try? await translate(context, using: session)
+            try Task.checkCancellation()
+            guard self.session === session else { throw CancellationError() }
+            if let current { return current }
+        }
+
         let response = try await session.translate(text)
         return response.targetText
+    }
+
+    private func translate(_ context: SubtitleTranslationContext, using session: TranslationSession) async throws -> String? {
+        #if compiler(>=6.3)
+        if #available(iOS 26.4, *) {
+            let response = try await session.translate(context.attributedText)
+            if let aligned = response.attributedTargetText, let current = context.currentTranslation(in: aligned) {
+                return current
+            }
+            return context.currentTranslation(in: response.targetText)
+        }
+        #endif
+        let response = try await session.translate(context.plainText)
+        return context.currentTranslation(in: response.targetText)
     }
 }

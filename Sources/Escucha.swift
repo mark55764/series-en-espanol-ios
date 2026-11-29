@@ -103,12 +103,27 @@ final class LiveEngine {
     private var analyzerFormat: AVAudioFormat?
     private let converter = BufferConverter()
     private let pausedFlag = AtomicFlag()
+    private let dubbingFlag = AtomicFlag()
+    private var speakerTail: Task<Void, Never>?
     private var observers: [NSObjectProtocol] = []
     private(set) var isRunning = false
 
     var isPaused: Bool {
         get { pausedFlag.get() }
         set { pausedFlag.set(newValue) }
+    }
+
+    func setDubbingActive(_ speaking: Bool) {
+        speakerTail?.cancel()
+        if speaking {
+            dubbingFlag.set(true)
+        } else {
+            // El micrófono puede captar la cola del parlante después de terminar la voz.
+            speakerTail = Task { [weak self] in
+                try? await Task.sleep(for: .milliseconds(150))
+                if !Task.isCancelled { self?.dubbingFlag.set(false) }
+            }
+        }
     }
 
     /// Descarga, si hace falta, el reconocimiento de voz del idioma.
@@ -173,6 +188,8 @@ final class LiveEngine {
     func stop() async {
         guard isRunning else { return }
         isRunning = false
+        speakerTail?.cancel()
+        dubbingFlag.set(false)
         removeObservers()
         audioEngine.inputNode.removeTap(onBus: 0)
         audioEngine.stop()
@@ -210,7 +227,7 @@ final class LiveEngine {
         let tap = Self.makeTap(continuation: continuation,
                                converter: converter,
                                targetFormat: targetFormat,
-                               paused: pausedFlag) { [weak self] level in
+                               paused: pausedFlag, dubbing: dubbingFlag) { [weak self] level in
             Task { @MainActor in
                 self?.onLevel?(level)
             }
@@ -225,6 +242,7 @@ final class LiveEngine {
                                             converter: BufferConverter,
                                             targetFormat: AVAudioFormat,
                                             paused: AtomicFlag,
+                                            dubbing: AtomicFlag,
                                             level: @escaping @Sendable (Float) -> Void) -> AVAudioNodeTapBlock {
         let counter = TapCounter()
         return { buffer, _ in
@@ -233,7 +251,17 @@ final class LiveEngine {
             }
             if paused.get() { return }
             if let converted = try? converter.convert(buffer, to: targetFormat) {
-                continuation.yield(AnalyzerInput(buffer: converted))
+                if dubbing.get() {
+                    // Mantener el reloj del reconocedor y el corte entre frases sin entregarle el doblaje.
+                    guard let silence = AVAudioPCMBuffer(pcmFormat: targetFormat, frameCapacity: converted.frameLength) else { return }
+                    silence.frameLength = converted.frameLength
+                    for part in UnsafeMutableAudioBufferListPointer(silence.mutableAudioBufferList) {
+                        if let data = part.mData { memset(data, 0, Int(part.mDataByteSize)) }
+                    }
+                    continuation.yield(AnalyzerInput(buffer: silence))
+                } else {
+                    continuation.yield(AnalyzerInput(buffer: converted))
+                }
             }
         }
     }

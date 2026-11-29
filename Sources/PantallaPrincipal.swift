@@ -41,7 +41,7 @@ struct PantallaPrincipal: View {
             Text("Series en español")
                 .font(.system(size: 38, weight: .bold))
                 .foregroundStyle(.white)
-            Text("Subtítulos en español para tus episodios de DramaBox.")
+            Text("Subtítulos y doblaje en español para tus episodios de DramaBox.")
                 .font(.title3)
                 .foregroundStyle(Tema.textoSuave)
         }
@@ -68,6 +68,7 @@ struct PantallaPrincipal: View {
                             .fill(elegido ? Tema.elegido : Tema.tarjeta))
                     }
                     .buttonStyle(.plain)
+                    .disabled(model.phase == .starting)
                 }
             }
         }
@@ -192,10 +193,10 @@ struct PantallaPrincipal: View {
             TituloSeccion(texto: "Cómo se usa")
             VStack(alignment: .leading, spacing: 10) {
                 paso(1, "La primera vez, con Wi-Fi, tocá «Preparar \(model.language.name) y español» y aceptá la descarga.")
-                paso(2, "Elegí el idioma del episodio y tocá Empezar. Se abre la ventanita con los subtítulos.")
+                paso(2, "Elegí el idioma del episodio. Si querés escuchar la traducción, activá Doblaje en español. Tocá Empezar.")
                 paso(3, "Abrí DramaBox y poné el episodio con el parlante del iPhone, sin auriculares.")
                 paso(4, "La ventanita queda encima de DramaBox. Podés moverla, agrandarla con dos dedos o esconderla al costado.")
-                paso(5, "Con ⏸ en la ventanita pausás los subtítulos; con ▶ siguen.")
+                paso(5, "Con ⏸ en la ventanita pausás la escucha y el doblaje. Con ▶ siguen.")
                 paso(6, "Cada 7 días abrí SideStore y tocá Refresh All (con Wi-Fi y LocalDevVPN) para que la app no venza.")
             }
         }
@@ -257,6 +258,15 @@ struct TarjetaDramaBox: View {
                     .fixedSize(horizontal: false, vertical: true)
                 MedidorNivel(nivel: model.level, activo: model.phase == .listening)
             }
+
+            Toggle(isOn: $model.dubbingEnabled) {
+                VStack(alignment: .leading, spacing: 3) {
+                    Text("Doblaje en español").foregroundStyle(.white)
+                    Text("Escuchá cada frase después de la traducción. Si hablan encima de la voz española, podés perder parte del diálogo.")
+                        .font(.footnote).foregroundStyle(Tema.textoSuave)
+                }
+            }
+            .tint(Tema.coral)
 
             if model.isRunning || model.phase == .starting {
                 Button {

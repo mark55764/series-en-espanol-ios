@@ -75,7 +75,10 @@ final class AppModel: ObservableObject {
     }
 
     @Published var liveDrafts: Bool {
-        didSet { defaults.set(liveDrafts, forKey: Keys.liveDrafts) }
+        didSet {
+            defaults.set(liveDrafts, forKey: Keys.liveDrafts)
+            if !liveDrafts { discardDrafts() }
+        }
     }
 
     @Published var dubbingEnabled: Bool {
@@ -110,14 +113,11 @@ final class AppModel: ObservableObject {
     private var lastShownSequence = 0
     private var generation = 0
     private var finalQueue: [Job] = []
-    private var pendingDraft: Job?
+    private var drafts = SubtitleDrafts()
+    private var draftTranslationTask: Task<Void, Never>?
     private var previousFinal: (text: String, time: ContinuousClock.Instant)?
     private var isTranslating = false
-    private var draftText: String?
     private var draftTimer: Task<Void, Never>?
-    private var lastDraftTime = Date.distantPast
-    private var lastDraftText = ""
-    private var lastFinalShown = Date.distantPast
     private var clearTask: Task<Void, Never>?
     private var progressTask: Task<Void, Never>?
     private var translationProblem = false
@@ -470,11 +470,7 @@ final class AppModel: ObservableObject {
         let text = update.text.trimmingCharacters(in: .whitespacesAndNewlines)
         guard !text.isEmpty else { return }
         if update.isFinal {
-            draftText = nil
-            draftTimer?.cancel()
-            draftTimer = nil
-            pendingDraft = nil
-            lastDraftText = ""
+            discardDrafts()
             sequence += 1
             let now = ContinuousClock.now
             let previous = previousFinal.flatMap { $0.time.duration(to: now) <= .seconds(20) ? $0.text : nil }
@@ -483,37 +479,16 @@ final class AppModel: ObservableObject {
             previousFinal = (text, now)
             pump()
         } else if liveDrafts, text.count >= 2 {
-            queueDraft(text)
+            drafts.receive(text)
+            pump()
         }
     }
 
-    /// Traduce lo que se está diciendo como mucho cada 0,6 s, y deja cada frase terminada al menos 1,2 s.
-    private func queueDraft(_ text: String) {
-        draftText = text
-        let now = Date()
-        let wait = max(0.6 - now.timeIntervalSince(lastDraftTime), 1.2 - now.timeIntervalSince(lastFinalShown))
-        if wait <= 0 {
-            flushDraft()
-        } else if draftTimer == nil {
-            draftTimer = Task { [weak self] in
-                try? await Task.sleep(nanoseconds: UInt64(wait * 1_000_000_000))
-                guard !Task.isCancelled else { return }
-                self?.draftTimer = nil
-                self?.flushDraft()
-            }
-        }
-    }
-
-    private func flushDraft() {
-        guard let text = draftText else { return }
-        draftText = nil
-        guard text != lastDraftText else { return }
-        lastDraftText = text
-        lastDraftTime = Date()
-        sequence += 1
-        pendingDraft = Job(seq: sequence, text: text, isFinal: false,
-                           recognizedAt: .now, previousOriginal: nil)
-        pump()
+    private func discardDrafts() {
+        drafts.discard()
+        draftTranslationTask?.cancel()
+        draftTimer?.cancel()
+        draftTimer = nil
     }
 
     /// Una traducción por vez: primero las frases terminadas, después la más nueva que se está diciendo.
@@ -522,20 +497,37 @@ final class AppModel: ObservableObject {
         let job: Job
         if !finalQueue.isEmpty {
             job = finalQueue.removeFirst()
-        } else if let draft = pendingDraft {
-            job = draft
-            pendingDraft = nil
         } else {
-            return
+            let now = ContinuousClock.now
+            switch drafts.next(at: now) {
+            case .idle:
+                return
+            case .wait(let deadline):
+                if draftTimer == nil {
+                    draftTimer = Task { [weak self] in
+                        try? await ContinuousClock().sleep(until: deadline)
+                        guard !Task.isCancelled else { return }
+                        self?.draftTimer = nil
+                        self?.pump()
+                    }
+                }
+                return
+            case .translate(let text):
+                sequence += 1
+                job = Job(seq: sequence, text: text, isFinal: false,
+                          recognizedAt: now, previousOriginal: nil)
+            }
         }
         isTranslating = true
+        let draftRevision = drafts.revision
         let currentGeneration = generation
         let priorTranslation = history.first.flatMap { $0.original == job.previousOriginal ? $0.spanish : nil }
-        Task { [weak self] in
+        let translationTask = Task { [weak self] in
             guard let self else { return }
             var spanish: String?
             var failure: String?
             do {
+                try Task.checkCancellation()
                 spanish = try await self.translator.translate(job.text, previousOriginal: job.previousOriginal,
                                                                previousSpanish: priorTranslation)
             } catch {
@@ -543,9 +535,13 @@ final class AppModel: ObservableObject {
             }
             guard currentGeneration == self.generation else { return }
             self.isTranslating = false
-            self.show(job, spanish: spanish, failure: failure)
+            self.draftTranslationTask = nil
+            if job.isFinal || draftRevision == self.drafts.revision {
+                self.show(job, spanish: spanish, failure: failure)
+            }
             self.pump()
         }
+        if !job.isFinal { draftTranslationTask = translationTask }
     }
 
     private func show(_ job: Job, spanish: String?, failure: String?) {
@@ -573,7 +569,7 @@ final class AppModel: ObservableObject {
             }
         }
         originalLine = job.text
-        if job.isFinal { lastFinalShown = Date() }
+        if job.isFinal { drafts.displayedFinal(at: .now) }
         scheduleClear()
         refreshOverlay()
     }
@@ -595,11 +591,9 @@ final class AppModel: ObservableObject {
         dubbing.stop()
         previousFinal = nil
         finalQueue.removeAll()
-        pendingDraft = nil
-        draftText = nil
-        draftTimer?.cancel()
-        draftTimer = nil
-        lastDraftText = ""
+        discardDrafts()
+        draftTranslationTask = nil
+        drafts = SubtitleDrafts()
         isTranslating = false
         lastShownSequence = sequence
         clearTask?.cancel()

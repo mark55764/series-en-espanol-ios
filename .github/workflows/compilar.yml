@@ -32,6 +32,13 @@ jobs:
           xcodebuild -version
           xcodebuild -showsdks | grep -i iphoneos
 
+      - name: Probar contexto y borradores
+        run: |
+          xcrun swiftc Sources/ContextoTraduccion.swift Tests/ContextoTraduccionTests.swift -o "$RUNNER_TEMP/probar-contexto"
+          "$RUNNER_TEMP/probar-contexto"
+          xcrun swiftc Sources/Borradores.swift Tests/BorradoresTests.swift -o "$RUNNER_TEMP/probar-borradores"
+          "$RUNNER_TEMP/probar-borradores"
+
       - name: Instalar XcodeGen
         run: |
           curl -fsSL -o xcodegen.zip https://github.com/yonaskolb/XcodeGen/releases/download/2.49.0/xcodegen.zip
@@ -57,7 +64,7 @@ jobs:
             CODE_SIGNING_ALLOWED=NO \
             CODE_SIGNING_REQUIRED=NO \
             CODE_SIGN_IDENTITY="" \
-            build 2>&1 | tee build.log | grep -E "error:|warning:|BUILD (SUCCEEDED|FAILED)|\*\* " || true
+            build 2>&1 | tee build.log
           test -d build/Release-iphoneos/SeriesEnEspanol.app || { echo "No se generó la app"; grep -E "error" build.log | head -80; exit 1; }
 
       - name: Armar IPA
@@ -70,7 +77,10 @@ jobs:
           rm -rf Payload/SeriesEnEspanol.app/_CodeSignature
           ditto -c -k --sequesterRsrc --keepParent Payload SeriesEnEspanol.ipa
           ls -l SeriesEnEspanol.ipa
-          python3 .github/scripts/fuente.py SeriesEnEspanol.ipa apps.json
+
+      - name: Armar fuente de SideStore para la publicación
+        if: github.ref == 'refs/heads/main'
+        run: python3 .github/scripts/fuente.py SeriesEnEspanol.ipa apps.json
 
       - uses: actions/upload-artifact@v7
         if: always()
@@ -83,6 +93,7 @@ jobs:
           if-no-files-found: warn
 
       - name: Publicar versión
+        if: github.ref == 'refs/heads/main'
         env:
           GH_TOKEN: ${{ github.token }}
         run: |

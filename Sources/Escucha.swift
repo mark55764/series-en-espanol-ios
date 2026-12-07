@@ -181,13 +181,13 @@ final class LiveEngine {
             try await analyzer.start(inputSequence: stream)
             try startAudio()
         } catch {
-            await stop()
+            await stop(finalizeAudio: false)
             throw error
         }
         observeAudioSession()
     }
 
-    func stop() async {
+    func stop(finalizeAudio: Bool = true) async {
         guard isRunning else { return }
         isRunning = false
         speakerTail?.cancel()
@@ -197,12 +197,18 @@ final class LiveEngine {
         audioEngine.stop()
         inputContinuation?.finish()
         inputContinuation = nil
-        do {
-            try await analyzer?.finalizeAndFinishThroughEndOfInput()
-            // Finalizar publica el último resultado. Dejá que la tarea termine de leerlo.
-            await resultsTask?.value
-        } catch {
+        if finalizeAudio {
+            do {
+                try await analyzer?.finalizeAndFinishThroughEndOfInput()
+                // Finalizar publica el último resultado. Dejá que la tarea termine de leerlo.
+                await resultsTask?.value
+            } catch {
+                resultsTask?.cancel()
+            }
+        } else {
+            // Si start falló antes de aceptar la secuencia, esperar su final bloquearía el cierre.
             resultsTask?.cancel()
+            await analyzer?.cancelAndFinishNow()
         }
         resultsTask = nil
         analyzer = nil

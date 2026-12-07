@@ -1,4 +1,5 @@
 import AVKit
+import CoreText
 import SwiftUI
 import UIKit
 
@@ -7,7 +8,7 @@ struct SubtitleFrame: Equatable {
     var spanish: String = ""
     var original: String = ""
     var status: String = ""
-    var showOriginal: Bool = true
+    var showOriginal: Bool = false
     var fontScale: Double = 1.0
 }
 
@@ -181,85 +182,82 @@ final class SubtitlePiP: NSObject, ObservableObject, AVPictureInPictureControlle
         return buffer
     }
 
+    private static let horizontalInset: CGFloat = 48
+
+    private static func fontScale(_ value: Double) -> CGFloat {
+        CGFloat(value.isFinite ? min(1.4, max(0.8, value)) : 1)
+    }
+
+    private static func spanishFont(_ scale: Double) -> UIFont {
+        UIFont.systemFont(ofSize: 76 * fontScale(scale), weight: .bold)
+    }
+
+    static func pages(for text: String, fontScale: Double) -> [String] {
+        SubtitlePagination.pages(for: text, font: spanishFont(fontScale) as CTFont,
+                                 width: renderSize.width - 2 * horizontalInset)
+    }
+
     private static func draw(_ frame: SubtitleFrame, in rect: CGRect) {
         UIColor.black.setFill()
         UIRectFill(rect)
 
-        let inset = rect.insetBy(dx: 48, dy: 30)
-        let scale = CGFloat(frame.fontScale)
-        let spanish = frame.spanish.trimmingCharacters(in: .whitespacesAndNewlines)
-        let original = frame.original.trimmingCharacters(in: .whitespacesAndNewlines)
-
-        if spanish.isEmpty {
+        let inset = rect.insetBy(dx: horizontalInset, dy: 30)
+        let lines = frame.spanish.split(whereSeparator: \.isNewline)
+        if lines.isEmpty {
             let status = frame.status.isEmpty ? "Escuchando…" : frame.status
-            let text = fitted(status, maxSize: 46, minSize: 26, weight: .medium,
-                              color: UIColor(white: 0.62, alpha: 1), in: inset)
-            drawCentered(text, in: inset)
+            drawLine(status, font: .systemFont(ofSize: 46, weight: .medium),
+                     color: UIColor(white: 0.72, alpha: 1), in: inset, truncate: true)
             return
         }
 
-        var spanishRect = inset
-        if frame.showOriginal && !original.isEmpty {
-            let originalHeight = min(inset.height * 0.28, 44 * scale + 16)
-            let originalRect = CGRect(x: inset.minX, y: inset.minY, width: inset.width, height: originalHeight)
-            let originalText = fitted(original, maxSize: 38 * scale, minSize: 24, weight: .regular,
-                                      color: UIColor(red: 0.98, green: 0.72, blue: 0.62, alpha: 1),
-                                      in: originalRect, keepEnd: true)
-            drawCentered(originalText, in: originalRect)
-            spanishRect = CGRect(x: inset.minX, y: originalRect.maxY + 8,
-                                 width: inset.width, height: inset.height - originalHeight - 8)
+        let font = spanishFont(frame.fontScale)
+        let lineGap = font.pointSize * 0.16
+        let original = frame.original.split(whereSeparator: \.isNewline).joined(separator: " ")
+        let showOriginal = frame.showOriginal && !original.isEmpty
+        let originalFont = UIFont.systemFont(ofSize: 44 * fontScale(frame.fontScale))
+        let originalSpace = showOriginal ? originalFont.lineHeight + 20 : 0
+        let spanishHeight = CGFloat(lines.count) * font.lineHeight + CGFloat(lines.count - 1) * lineGap
+        var y = inset.midY - (originalSpace + spanishHeight) / 2
+
+        if showOriginal {
+            drawLine(original, font: originalFont, color: UIColor(red: 0.98, green: 0.72, blue: 0.62, alpha: 1),
+                     in: CGRect(x: inset.minX, y: y, width: inset.width, height: originalFont.lineHeight),
+                     truncate: true)
+            y += originalSpace
         }
-        let spanishText = fitted(spanish, maxSize: 76 * scale, minSize: 34, weight: .bold,
-                                 color: .white, in: spanishRect, keepEnd: true)
-        drawCentered(spanishText, in: spanishRect)
-    }
-
-    private static func attributed(_ text: String, size: CGFloat, weight: UIFont.Weight, color: UIColor) -> NSAttributedString {
-        let paragraph = NSMutableParagraphStyle()
-        paragraph.alignment = .center
-        paragraph.lineBreakMode = .byWordWrapping
-        paragraph.lineSpacing = 2
-        return NSAttributedString(string: text, attributes: [
-            .font: UIFont.systemFont(ofSize: size, weight: weight),
-            .foregroundColor: color,
-            .paragraphStyle: paragraph
-        ])
-    }
-
-    private static func height(of text: NSAttributedString, width: CGFloat) -> CGFloat {
-        let bounds = text.boundingRect(with: CGSize(width: width, height: .greatestFiniteMagnitude),
-                                       options: [.usesLineFragmentOrigin, .usesFontLeading],
-                                       context: nil)
-        return ceil(bounds.height)
-    }
-
-    /// Achica la letra hasta que entre; si igual no entra, muestra el final de la frase.
-    private static func fitted(_ text: String, maxSize: CGFloat, minSize: CGFloat, weight: UIFont.Weight,
-                               color: UIColor, in rect: CGRect, keepEnd: Bool = false) -> NSAttributedString {
-        var size = max(maxSize, minSize)
-        while size > minSize {
-            let candidate = attributed(text, size: size, weight: weight, color: color)
-            if height(of: candidate, width: rect.width) <= rect.height { return candidate }
-            size -= 3
+        for line in lines {
+            drawLine(String(line), font: font, color: .white,
+                     in: CGRect(x: inset.minX, y: y, width: inset.width, height: font.lineHeight))
+            y += font.lineHeight + lineGap
         }
-        var current = text
-        var candidate = attributed(current, size: minSize, weight: weight, color: color)
-        guard keepEnd else { return candidate }
-        while height(of: candidate, width: rect.width) > rect.height && current.count > 4 {
-            if let space = current.firstIndex(of: " "), current.distance(from: current.startIndex, to: space) < 18 {
-                current = String(current[current.index(after: space)...])
-            } else {
-                current = String(current.dropFirst(2))
-            }
-            candidate = attributed("…" + current, size: minSize, weight: weight, color: color)
-        }
-        return candidate
     }
 
-    private static func drawCentered(_ text: NSAttributedString, in rect: CGRect) {
-        let textHeight = min(height(of: text, width: rect.width), rect.height)
-        let drawRect = CGRect(x: rect.minX, y: rect.midY - textHeight / 2, width: rect.width, height: textHeight)
-        text.draw(with: drawRect, options: [.usesLineFragmentOrigin, .usesFontLeading], context: nil)
+    /// Dibuja una línea ya medida sin volver a envolverla ni modificar el tamaño de la letra.
+    private static func drawLine(_ text: String, font: UIFont, color: UIColor, in rect: CGRect,
+                                 truncate: Bool = false) {
+        guard let context = UIGraphicsGetCurrentContext() else { return }
+        let attributes: [NSAttributedString.Key: Any] = [
+            NSAttributedString.Key(kCTFontAttributeName as String): font as CTFont,
+            NSAttributedString.Key(kCTForegroundColorAttributeName as String): color.cgColor
+        ]
+        func makeLine(_ string: String) -> CTLine {
+            CTLineCreateWithAttributedString(NSAttributedString(string: string, attributes: attributes) as CFAttributedString)
+        }
+        var line = makeLine(text)
+        if truncate && CTLineGetTypographicBounds(line, nil, nil, nil) > Double(rect.width) {
+            let ellipsis = makeLine("…")
+            line = CTLineCreateTruncatedLine(line, Double(rect.width), .end, ellipsis) ?? ellipsis
+        }
+
+        let x = rect.minX + CGFloat(CTLineGetPenOffsetForFlush(line, 0.5, Double(rect.width)))
+        let baseline = rect.midY + (font.ascender + font.descender) / 2
+        context.saveGState()
+        context.translateBy(x: x, y: baseline)
+        context.scaleBy(x: 1, y: -1)
+        context.textMatrix = .identity
+        context.textPosition = .zero
+        CTLineDraw(line, context)
+        context.restoreGState()
     }
 
     // MARK: - AVPictureInPictureControllerDelegate

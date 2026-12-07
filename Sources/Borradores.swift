@@ -22,10 +22,6 @@ struct SubtitleDrafts {
         lastSubmitted = nil
     }
 
-    mutating func displayedFinal(at now: ContinuousClock.Instant) {
-        eligibleAfter = now.advanced(by: .milliseconds(1200))
-    }
-
     mutating func next(at now: ContinuousClock.Instant) -> Next {
         guard let text = pending else { return .idle }
         if let deadline = eligibleAfter, now < deadline {

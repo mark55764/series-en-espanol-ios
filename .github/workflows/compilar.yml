@@ -32,18 +32,36 @@ jobs:
           xcodebuild -version
           xcodebuild -showsdks | grep -i iphoneos
 
-      - name: Probar contexto y borradores
+      - name: Probar subtítulos
         run: |
           xcrun swiftc Sources/ContextoTraduccion.swift Tests/ContextoTraduccionTests.swift -o "$RUNNER_TEMP/probar-contexto"
           "$RUNNER_TEMP/probar-contexto"
           xcrun swiftc Sources/Borradores.swift Tests/BorradoresTests.swift -o "$RUNNER_TEMP/probar-borradores"
           "$RUNNER_TEMP/probar-borradores"
+          xcrun swiftc Sources/Paginado.swift Tests/PaginadoTests.swift -o "$RUNNER_TEMP/probar-paginado"
+          "$RUNNER_TEMP/probar-paginado"
+          xcrun swiftc Sources/PresentacionSubtitulos.swift Tests/PresentacionSubtitulosTests.swift -o "$RUNNER_TEMP/probar-presentacion"
+          "$RUNNER_TEMP/probar-presentacion"
 
       - name: Instalar XcodeGen
         run: |
           curl -fsSL -o xcodegen.zip https://github.com/yonaskolb/XcodeGen/releases/download/2.49.0/xcodegen.zip
           unzip -q xcodegen.zip -d herramientas
           echo "$PWD/herramientas/xcodegen/bin" >> "$GITHUB_PATH"
+
+      - name: Iniciar simulador de iPhone
+        run: |
+          DEVICE=$(xcrun simctl list devices available --json | python3 -c '
+          import json, sys
+          for runtime, devices in json.load(sys.stdin)["devices"].items():
+              if ".iOS-" in runtime and int(runtime.split(".iOS-")[1].split("-")[0]) >= 26:
+                  for device in devices:
+                      if device["name"].startswith("iPhone"):
+                          print(device["udid"])
+                          sys.exit(0)
+          sys.exit("Falta un simulador de iPhone con iOS 26 o posterior")')
+          echo "SIMULATOR_ID=$DEVICE" >> "$GITHUB_ENV"
+          xcrun simctl boot "$DEVICE" || xcrun simctl bootstatus "$DEVICE" -b
 
       - name: Generar proyecto
         run: |
@@ -66,6 +84,18 @@ jobs:
             CODE_SIGN_IDENTITY="" \
             build 2>&1 | tee build.log
           test -d build/Release-iphoneos/SeriesEnEspanol.app || { echo "No se generó la app"; grep -E "error" build.log | head -80; exit 1; }
+
+      - name: Verificar subtítulos en el simulador
+        run: |
+          xcodebuild test -quiet -project SeriesEnEspanol.xcodeproj -scheme SeriesEnEspanol \
+            -destination "platform=iOS Simulator,id=$SIMULATOR_ID" -parallel-testing-enabled NO \
+            CODE_SIGNING_ALLOWED=YES CODE_SIGN_IDENTITY=- -resultBundlePath "$RUNNER_TEMP/ventanita.xcresult"
+          xcrun xcresulttool export attachments --path "$RUNNER_TEMP/ventanita.xcresult" --output-path "$RUNNER_TEMP/capturas"
+
+      - uses: actions/upload-artifact@v7
+        with:
+          name: Capturas-${{ env.VERSION }}
+          path: ${{ runner.temp }}/capturas
 
       - name: Armar IPA
         run: |

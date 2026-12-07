@@ -18,12 +18,8 @@ enum BorradoresTests {
 
         // Mientras se traduce la frase definitiva, llega el turno siguiente.
         drafts.receive("I am")
-        let finalShown = start + .seconds(2)
-        drafts.displayedFinal(at: finalShown)
-        let release = finalShown + .milliseconds(1200)
-        precondition(drafts.next(at: finalShown) == .wait(until: release))
         drafts.receive("I am here")
-        precondition(drafts.next(at: release - .milliseconds(1)) == .wait(until: release))
+        let release = start + .seconds(2)
         precondition(drafts.next(at: release) == .translate("I am here"))
         drafts.receive("I am here")
         precondition(drafts.next(at: release) == .idle)

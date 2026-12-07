@@ -4,6 +4,7 @@ import Translation
 struct PantallaPrincipal: View {
     @EnvironmentObject private var model: AppModel
     @Environment(\.scenePhase) private var scenePhase
+    @State private var historialAbierto = false
 
     var body: some View {
         ScrollView {
@@ -129,7 +130,7 @@ struct PantallaPrincipal: View {
                     .tint(Tema.coral)
             }
             VStack(alignment: .leading, spacing: 6) {
-                Text("Cada subtítulo queda \(Int(model.holdSeconds)) segundos")
+                Text("Ocultar el último subtítulo después de \(Int(model.holdSeconds)) s")
                     .foregroundStyle(.white)
                 Slider(value: $model.holdSeconds, in: 2...10, step: 1)
                     .tint(Tema.coral)
@@ -137,7 +138,7 @@ struct PantallaPrincipal: View {
             Toggle(isOn: $model.showOriginal) {
                 VStack(alignment: .leading, spacing: 2) {
                     Text("Mostrar también el original").foregroundStyle(.white)
-                    Text("Arriba, chiquito, lo que dicen en \(model.language.name).")
+                    Text("Agrega una línea en \(model.language.name) sobre el español.")
                         .font(.footnote).foregroundStyle(Tema.textoSuave)
                 }
             }
@@ -145,7 +146,7 @@ struct PantallaPrincipal: View {
             Toggle(isOn: $model.liveDrafts) {
                 VStack(alignment: .leading, spacing: 2) {
                     Text("Traducir mientras hablan").foregroundStyle(.white)
-                    Text("Más rápido. Si lo apagás, espera a que terminen cada frase.")
+                    Text("Muestra borradores que pueden cambiar mientras se escucha la frase.")
                         .font(.footnote).foregroundStyle(Tema.textoSuave)
                 }
             }
@@ -155,36 +156,36 @@ struct PantallaPrincipal: View {
 
     private var historial: some View {
         Tarjeta {
-            HStack {
-                TituloSeccion(texto: "Historial")
-                Spacer()
-                if !model.history.isEmpty {
-                    Button("Copiar") { model.copyHistory() }
-                        .foregroundStyle(Tema.coral)
-                    Button("Borrar", role: .destructive) { model.clearHistory() }
-                        .padding(.leading, 12)
-                }
-            }
-            if model.history.isEmpty {
-                Text("Acá van quedando las frases traducidas del episodio.")
-                    .font(.subheadline)
-                    .foregroundStyle(Tema.textoSuave)
-            } else {
-                LazyVStack(alignment: .leading, spacing: 12) {
-                    ForEach(model.history.prefix(40)) { item in
-                        VStack(alignment: .leading, spacing: 3) {
-                            Text(item.spanish.isEmpty ? item.original : item.spanish)
-                                .foregroundStyle(.white)
-                            if !item.spanish.isEmpty {
-                                Text(item.original)
-                                    .font(.footnote)
-                                    .foregroundStyle(Tema.textoSuave)
+            DisclosureGroup(isExpanded: $historialAbierto) {
+                if model.history.isEmpty {
+                    Text("Las frases terminadas aparecen acá.")
+                        .font(.subheadline)
+                        .foregroundStyle(Tema.textoSuave)
+                } else {
+                    HStack(spacing: 20) {
+                        Button("Copiar") { model.copyHistory() }
+                        Button("Borrar", role: .destructive) { model.clearHistory() }
+                    }
+                    .frame(maxWidth: .infinity, alignment: .trailing)
+                    LazyVStack(alignment: .leading, spacing: 14) {
+                        ForEach(model.history) { item in
+                            VStack(alignment: .leading, spacing: 4) {
+                                Text(item.spanish.isEmpty ? item.original : item.spanish)
+                                    .foregroundStyle(.white)
+                                if model.showOriginal && !item.spanish.isEmpty {
+                                    Text(item.original)
+                                        .font(.footnote)
+                                        .foregroundStyle(Tema.textoSuave)
+                                }
                             }
+                            .textSelection(.enabled)
                         }
-                        .textSelection(.enabled)
                     }
                 }
+            } label: {
+                TituloSeccion(texto: "Historial")
             }
+            .tint(Tema.coral)
         }
     }
 

@@ -59,7 +59,9 @@ final class AppModel: ObservableObject {
     @Published var fontScale: Double {
         didSet {
             defaults.set(fontScale, forKey: Keys.fontScale)
-            refreshOverlay()
+            guard fontScale != oldValue else { return }
+            presentation.resize(at: .now, hold: holdSeconds, paginate: paginator)
+            updatePresentation()
         }
     }
 
@@ -77,7 +79,10 @@ final class AppModel: ObservableObject {
     @Published var liveDrafts: Bool {
         didSet {
             defaults.set(liveDrafts, forKey: Keys.liveDrafts)
-            if !liveDrafts { discardDrafts() }
+            if !liveDrafts {
+                discardDrafts()
+                if presentation.clearVisibleDraft() { updatePresentation() }
+            }
         }
     }
 
@@ -95,8 +100,6 @@ final class AppModel: ObservableObject {
     }
     @Published private(set) var status = "Tocá Empezar y poné el episodio en DramaBox."
     @Published private(set) var level: Float = 0
-    @Published private(set) var spanishLine = ""
-    @Published private(set) var originalLine = ""
     @Published private(set) var history: [HistoryItem] = []
     @Published private(set) var preparation: PreparationState = .checking
     @Published private(set) var downloadProgress: Double?
@@ -118,7 +121,9 @@ final class AppModel: ObservableObject {
     private var previousFinal: (text: String, time: ContinuousClock.Instant)?
     private var isTranslating = false
     private var draftTimer: Task<Void, Never>?
-    private var clearTask: Task<Void, Never>?
+    private var presentation = SubtitlePresentation()
+    private var pageTimer: Task<Void, Never>?
+    private var pageDeadline: ContinuousClock.Instant?
     private var progressTask: Task<Void, Never>?
     private var translationProblem = false
 
@@ -126,9 +131,9 @@ final class AppModel: ObservableObject {
         let stored = UserDefaults.standard
         language = EpisodeLanguage(rawValue: stored.string(forKey: Keys.language) ?? "") ?? .chino
         fontScale = stored.object(forKey: Keys.fontScale) as? Double ?? 1.0
-        showOriginal = stored.object(forKey: Keys.showOriginal) as? Bool ?? true
+        showOriginal = stored.bool(forKey: Keys.showOriginal)
         holdSeconds = stored.object(forKey: Keys.holdSeconds) as? Double ?? 5
-        liveDrafts = stored.object(forKey: Keys.liveDrafts) as? Bool ?? true
+        liveDrafts = stored.bool(forKey: Keys.liveDrafts)
         dubbingEnabled = stored.bool(forKey: Keys.dubbingEnabled)
 
         dubbing.onSpeakingChanged = { [weak self] speaking in
@@ -498,6 +503,7 @@ final class AppModel: ObservableObject {
         if !finalQueue.isEmpty {
             job = finalQueue.removeFirst()
         } else {
+            guard !presentation.isReadingFinal else { return }
             let now = ContinuousClock.now
             switch drafts.next(at: now) {
             case .idle:
@@ -556,33 +562,46 @@ final class AppModel: ObservableObject {
         guard job.seq > lastShownSequence else { return }
         lastShownSequence = job.seq
         if translated.isEmpty {
-            spanishLine = job.text
             if !translationProblem {
                 translationProblem = true
                 status = "No se pudo traducir (\(failure ?? "sin respuesta")). Muestro el original. Tocá Preparar \(language.name) y español."
             }
         } else {
-            spanishLine = translated
             if translationProblem {
                 translationProblem = false
                 status = "Escuchando el episodio."
             }
         }
-        originalLine = job.text
-        if job.isFinal { drafts.displayedFinal(at: .now) }
-        scheduleClear()
-        refreshOverlay()
+        let line = SubtitlePresentation.Line(text: translated.isEmpty ? job.text : translated,
+                                             original: translated.isEmpty || translated == job.text ? "" : job.text,
+                                             isFinal: job.isFinal)
+        presentation.receive(line, at: .now, hold: holdSeconds, paginate: paginator)
+        updatePresentation()
     }
 
-    private func scheduleClear() {
-        clearTask?.cancel()
-        let hold = max(1, holdSeconds)
-        clearTask = Task { [weak self] in
-            try? await Task.sleep(nanoseconds: UInt64(hold * 1_000_000_000))
+    private var paginator: (String) -> [String] {
+        let scale = fontScale
+        return { SubtitlePiP.pages(for: $0, fontScale: scale) }
+    }
+
+    private func updatePresentation() {
+        refreshOverlay()
+        let deadline = presentation.nextChange
+        guard pageDeadline != deadline else { return }
+        pageTimer?.cancel()
+        pageDeadline = deadline
+        guard let deadline else {
+            pageTimer = nil
+            return
+        }
+        pageTimer = Task { [weak self] in
+            try? await ContinuousClock().sleep(until: deadline)
             guard !Task.isCancelled, let self else { return }
-            self.spanishLine = ""
-            self.originalLine = ""
-            self.refreshOverlay()
+            self.pageTimer = nil
+            self.pageDeadline = nil
+            self.presentation.advance(at: .now, hold: self.holdSeconds, paginate: self.paginator)
+            self.updatePresentation()
+            self.pump()
         }
     }
 
@@ -596,10 +615,11 @@ final class AppModel: ObservableObject {
         drafts = SubtitleDrafts()
         isTranslating = false
         lastShownSequence = sequence
-        clearTask?.cancel()
-        clearTask = nil
-        spanishLine = ""
-        originalLine = ""
+        pageTimer?.cancel()
+        pageTimer = nil
+        pageDeadline = nil
+        presentation = SubtitlePresentation()
+        refreshOverlay()
     }
 
     // MARK: - Historial
@@ -636,9 +656,8 @@ final class AppModel: ObservableObject {
     }
 
     func refreshOverlay() {
-        let original = originalLine == spanishLine ? "" : originalLine
-        pip.render(SubtitleFrame(spanish: spanishLine,
-                                 original: original,
+        pip.render(SubtitleFrame(spanish: presentation.text,
+                                 original: presentation.original,
                                  status: overlayStatus,
                                  showOriginal: showOriginal,
                                  fontScale: fontScale))

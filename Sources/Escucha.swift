@@ -164,12 +164,14 @@ final class LiveEngine {
         resultsTask = Task { [weak self] in
             do {
                 for try await result in transcriber.results {
+                    guard !Task.isCancelled else { return }
                     let text = String(result.text.characters)
                     self?.onUpdate?(Update(text: text, isFinal: result.isFinal))
                 }
             } catch is CancellationError {
                 // Se detuvo a pedido.
             } catch {
+                guard !Task.isCancelled else { return }
                 self?.onError?("El reconocimiento de voz se cortó: \(error.localizedDescription)")
             }
         }
@@ -195,10 +197,13 @@ final class LiveEngine {
         audioEngine.stop()
         inputContinuation?.finish()
         inputContinuation = nil
-        if let analyzer {
-            try? await analyzer.finalizeAndFinishThroughEndOfInput()
+        do {
+            try await analyzer?.finalizeAndFinishThroughEndOfInput()
+            // Finalizar publica el último resultado. Dejá que la tarea termine de leerlo.
+            await resultsTask?.value
+        } catch {
+            resultsTask?.cancel()
         }
-        resultsTask?.cancel()
         resultsTask = nil
         analyzer = nil
         transcriber = nil

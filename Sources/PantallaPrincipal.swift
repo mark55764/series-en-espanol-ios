@@ -69,7 +69,7 @@ struct PantallaPrincipal: View {
                             .fill(elegido ? Tema.elegido : Tema.tarjeta))
                     }
                     .buttonStyle(.plain)
-                    .disabled(model.phase == .starting)
+                    .disabled(model.phase == .starting || model.phase == .stopping)
                 }
             }
         }
@@ -177,6 +177,17 @@ struct PantallaPrincipal: View {
                                         .font(.footnote)
                                         .foregroundStyle(Tema.textoSuave)
                                 }
+                                if item.spanish == nil {
+                                    if case .failed(let message) = item.retryState {
+                                        Text(message)
+                                            .font(.footnote)
+                                            .foregroundStyle(Tema.textoSuave)
+                                    }
+                                    Button(item.retryState == .translating ? "Traduciendo…" : "Reintentar") {
+                                        Task { await model.retryHistory(item.id) }
+                                    }
+                                    .disabled(item.retryState == .translating)
+                                }
                             }
                             .textSelection(.enabled)
                         }
@@ -269,14 +280,14 @@ struct TarjetaDramaBox: View {
             }
             .tint(Tema.coral)
 
-            if model.isRunning || model.phase == .starting {
+            if model.phase != .idle {
                 Button {
                     model.stop()
                 } label: {
-                    Label("Detener", systemImage: "stop.fill")
+                    Label(model.phase == .stopping ? "Terminando…" : "Detener", systemImage: "stop.fill")
                 }
                 .buttonStyle(BotonPrincipal(color: Tema.tarjetaClara, textoOscuro: false))
-                .disabled(model.phase == .starting)
+                .disabled(model.phase == .starting || model.phase == .stopping)
             } else {
                 Button {
                     model.start()
@@ -317,7 +328,7 @@ struct TarjetaDramaBox: View {
                     }
                 }
                 .buttonStyle(BotonSecundario())
-                .disabled(model.phase == .starting)
+                .disabled(model.phase == .starting || model.phase == .stopping)
             }
 
             Label("Poné DramaBox con el parlante del iPhone (sin auriculares) y el volumen a más de la mitad.",

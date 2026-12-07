@@ -38,7 +38,8 @@ final class LiveTranslator {
         target = nil
     }
 
-    func translate(_ text: String, previousOriginal: String? = nil, previousSpanish: String? = nil) async throws -> String {
+    func translate(_ text: String, previousOriginal: String? = nil, previousSpanish: String? = nil,
+                   retryTransientFailure: Bool = true) async throws -> String {
         guard let session else { throw TranslatorError.notConfigured }
         if let context = SubtitleTranslationContext(previousOriginal: previousOriginal, previousSpanish: previousSpanish, current: text) {
             let current = try? await translate(context, using: session)
@@ -47,8 +48,24 @@ final class LiveTranslator {
             if let current { return current }
         }
 
-        let response = try await session.translate(text)
-        return response.targetText
+        do {
+            let response = try await session.translate(text)
+            if !retryTransientFailure || !response.targetText.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
+                return response.targetText
+            }
+        } catch {
+            guard retryTransientFailure,
+                  (TranslationError.internalError ~= error || TranslationError.alreadyCancelled ~= error) else {
+                throw error
+            }
+        }
+
+        // Una respuesta vacía o un fallo del motor puede resolverse con una sesión nueva.
+        try Task.checkCancellation()
+        guard self.session === session else { throw CancellationError() }
+        reload()
+        guard let retrySession = self.session else { throw TranslatorError.notConfigured }
+        return try await retrySession.translate(text).targetText
     }
 
     private func translate(_ context: SubtitleTranslationContext, using session: TranslationSession) async throws -> String? {

@@ -19,20 +19,38 @@ enum PresentacionSubtitulosTests {
         view.advance(at: start + .seconds(1), hold: 4, paginate: paginate)
         precondition(view.text == "una")
 
-        // Se conserva completa la frase en curso, seguida de la más reciente en espera.
-        for next in ["primera", "segunda", "última"] {
-            view.receive(.init(text: next, original: next, isFinal: true), at: start, hold: 4, paginate: paginate)
+        // Llegan varias frases, incluso dos con el mismo texto y distinto original.
+        let burst = [("primera", "first"), ("otra vez", "again"), ("otra vez", "once more")]
+        for (text, original) in burst {
+            view.receive(.init(text: text, original: original, isFinal: true), at: start, hold: 4, paginate: paginate)
         }
         precondition(!view.clearVisibleDraft())
-        for expected in ["frase", "larga", "última"] {
+        for expected in ["frase", "larga", "primera"] {
             view.advance(at: view.nextChange!, hold: 4, paginate: paginate)
             precondition(view.text == expected && view.isReadingFinal)
+        }
+        // Una nueva llegada durante la lectura de la cola va al final.
+        view.receive(.init(text: "última", original: "last", isFinal: true), at: view.nextChange!,
+                     hold: 4, paginate: paginate)
+        for (text, original) in [("otra", "again"), ("vez", "again"), ("otra", "once more"),
+                                 ("vez", "once more"), ("última", "last")] {
+            view.receive(draft, at: view.nextChange!, hold: 4, paginate: paginate)
+            view.advance(at: view.nextChange!, hold: 4, paginate: paginate)
+            precondition(view.text == text && view.original == original && view.isReadingFinal)
         }
         view.advance(at: view.nextChange!, hold: 4, paginate: paginate)
         precondition(view.text == "última" && !view.isReadingFinal)
         precondition(!view.clearVisibleDraft())
         view.advance(at: view.nextChange!, hold: 4, paginate: paginate)
         precondition(view.text.isEmpty && view.original.isEmpty && view.nextChange == nil)
+
+        // Pausar o detener la sesión reinicia la presentación con frases en espera.
+        view.receive(line, at: start, hold: 2, paginate: paginate)
+        view.receive(line, at: start, hold: 2, paginate: paginate)
+        let oldDeadline = view.nextChange!
+        view = SubtitlePresentation()
+        view.advance(at: oldDeadline, hold: 2, paginate: paginate)
+        precondition(view.text.isEmpty && view.nextChange == nil)
 
         // La letra puede cambiar cuando ya se leyó una parte de una frase.
         view.receive(line, at: start, hold: 2, paginate: paginate)

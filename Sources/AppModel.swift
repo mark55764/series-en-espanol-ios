@@ -5,10 +5,18 @@ import Translation
 import UIKit
 
 struct HistoryItem: Identifiable, Equatable {
+    enum RetryState: Equatable {
+        case idle
+        case translating
+        case failed(String)
+    }
+
     let id = UUID()
     let original: String
-    let spanish: String?
+    let language: EpisodeLanguage
+    var spanish: String?
     let date: Date
+    var retryState: RetryState = .idle
 }
 
 enum ListeningPhase: Equatable {
@@ -16,6 +24,7 @@ enum ListeningPhase: Equatable {
     case starting
     case listening
     case paused
+    case stopping
 }
 
 enum PreparationState: Equatable {
@@ -40,6 +49,7 @@ final class AppModel: ObservableObject {
 
     private struct Job {
         let seq: Int
+        let language: EpisodeLanguage
         let text: String
         let isFinal: Bool
         let recognizedAt: ContinuousClock.Instant
@@ -117,9 +127,11 @@ final class AppModel: ObservableObject {
     private var generation = 0
     private var finalQueue: [Job] = []
     private var drafts = SubtitleDrafts()
-    private var draftTranslationTask: Task<Void, Never>?
+    private var translationTask: Task<Void, Never>?
+    private var sessionLanguage: EpisodeLanguage?
+    private var restartForNewLanguage = false
     private var previousFinal: (text: String, time: ContinuousClock.Instant)?
-    private var isTranslating = false
+    private var activeJob: Job?
     private var draftTimer: Task<Void, Never>?
     private var presentation = SubtitlePresentation()
     private var pageTimer: Task<Void, Never>?
@@ -127,7 +139,17 @@ final class AppModel: ObservableObject {
     private var progressTask: Task<Void, Never>?
     private var translationNotice: String?
 
-    init() {
+    private let translateHistory: @MainActor (String, EpisodeLanguage) async throws -> String
+    private var recoveringLanguages: Set<EpisodeLanguage> = []
+
+    init(translateHistory: @escaping @MainActor (String, EpisodeLanguage) async throws -> String = { text, language in
+        let source = await LanguageResolver.translationSource(for: language)
+        let target = await LanguageResolver.spanish()
+        let translator = LiveTranslator()
+        translator.configure(source: source, target: target)
+        return try await translator.translate(text)
+    }) {
+        self.translateHistory = translateHistory
         let stored = UserDefaults.standard
         language = EpisodeLanguage(rawValue: stored.string(forKey: Keys.language) ?? "") ?? .chino
         fontScale = stored.object(forKey: Keys.fontScale) as? Double ?? 1.0
@@ -241,6 +263,7 @@ final class AppModel: ObservableObject {
         case .installed:
             preparation = .checking
             await refreshPreparation()
+            await recoverHistory(for: lang)
         case .unsupported:
             preparation = .unsupported("El traductor del iPhone no traduce de \(lang.name) a español.")
         default:
@@ -269,6 +292,11 @@ final class AppModel: ObservableObject {
                 translationNotice = nil
                 refreshOverlay()
                 status = isRunning ? "Listo: ya traduce al español." : "Listo. Tocá Empezar."
+            }
+            if let prepared = EpisodeLanguage.allCases.first(where: {
+                $0.languageCode == session.sourceLanguage?.languageCode?.identifier
+            }) {
+                await recoverHistory(for: prepared)
             }
         } catch {
             preparation = .failed("No se pudo descargar la traducción: \(error.localizedDescription) Probá de nuevo con Wi-Fi.")
@@ -303,6 +331,7 @@ final class AppModel: ObservableObject {
     }
 
     func stop() {
+        restartForNewLanguage = false
         Task { await stopListening() }
     }
 
@@ -321,8 +350,12 @@ final class AppModel: ObservableObject {
         pip.paused = true
         phase = .paused
         status = "En pausa. Tocá Seguir (o ▶ en la ventanita)."
-        resetSubtitleState()
-        refreshOverlay()
+        dubbing.stop()
+        discardDrafts()
+        previousFinal = nil
+        translationNotice = nil
+        lastShownSequence = sequence
+        clearPresentation()
     }
 
     func resume() {
@@ -389,15 +422,17 @@ final class AppModel: ObservableObject {
 
         let source = await LanguageResolver.translationSource(for: lang)
         let target = await LanguageResolver.spanish()
-        translator.configure(source: source, target: target)
         let availability = await LanguageAvailability().status(from: source, to: target)
         var translationReady = false
         if case .installed = availability { translationReady = true }
 
         resetSubtitleState()
+        translator.configure(source: source, target: target)
+        sessionLanguage = lang
         do {
             try await engine.start(locale: locale)
         } catch {
+            sessionLanguage = nil
             phase = .idle
             status = "No pude empezar a escuchar: \(error.localizedDescription)"
             return
@@ -421,21 +456,25 @@ final class AppModel: ObservableObject {
     }
 
     private func stopListening() async {
-        guard phase != .idle else { return }
-        synthesizer.stopSpeaking(at: .immediate)
-        phase = .idle
-        resetSubtitleState()
-        await engine.stop()
-        pip.paused = true
-        level = 0
-        status = "Detenido. Tocá Empezar para seguir."
-        refreshOverlay()
-    }
-
-    private func restart() async {
         guard isRunning else { return }
-        await stopListening()
-        await startListening()
+        phase = .stopping
+        synthesizer.stopSpeaking(at: .immediate)
+        dubbing.stop()
+        discardDrafts()
+        clearPresentation()
+        pip.paused = true
+        status = "Terminando la escucha…"
+        // El motor corta el micrófono antes de finalizar el audio que ya recibió.
+        // Los últimos resultados se traducen para el historial incluso después del cierre.
+        await engine.stop()
+        sessionLanguage = nil
+        level = 0
+        phase = .idle
+        status = "Detenido. Tocá Empezar para seguir."
+        if restartForNewLanguage {
+            restartForNewLanguage = false
+            await startListening()
+        }
     }
 
     private func pipSetPlaying(_ playing: Bool) {
@@ -455,10 +494,11 @@ final class AppModel: ObservableObject {
         synthesizer.stopSpeaking(at: .immediate)
         engine.isPaused = true
         preparation = .checking
-        Task {
-            await refreshPreparation()
-            await restart()
+        if isRunning {
+            restartForNewLanguage = true
+            Task { await stopListening() }
         }
+        Task { await refreshPreparation() }
     }
 
     nonisolated private static func requestSpeechAuthorization() async -> SFSpeechRecognizerAuthorizationStatus {
@@ -472,7 +512,9 @@ final class AppModel: ObservableObject {
     // MARK: - Subtítulos (uno por vez, en orden)
 
     private func handle(_ update: LiveEngine.Update) {
-        guard phase == .listening, !engine.isPaused else { return }
+        guard let sessionLanguage else { return }
+        let live = phase == .listening && !engine.isPaused
+        guard live || update.isFinal else { return }
         let text = update.text.trimmingCharacters(in: .whitespacesAndNewlines)
         guard !text.isEmpty else { return }
         if update.isFinal {
@@ -480,9 +522,15 @@ final class AppModel: ObservableObject {
             sequence += 1
             let now = ContinuousClock.now
             let previous = previousFinal.flatMap { $0.time.duration(to: now) <= .seconds(20) ? $0.text : nil }
-            finalQueue.append(Job(seq: sequence, text: text, isFinal: true,
+            finalQueue.append(Job(seq: sequence, language: sessionLanguage, text: text, isFinal: true,
                                   recognizedAt: now, previousOriginal: previous))
-            previousFinal = (text, now)
+            if live {
+                previousFinal = (text, now)
+            } else {
+                // Este audio es anterior a la pausa o al cierre, aunque la traducción llegue después.
+                lastShownSequence = sequence
+                previousFinal = nil
+            }
             pump()
         } else if liveDrafts, text.count >= 2 {
             drafts.receive(text)
@@ -492,19 +540,19 @@ final class AppModel: ObservableObject {
 
     private func discardDrafts() {
         drafts.discard()
-        draftTranslationTask?.cancel()
+        if activeJob?.isFinal == false { translationTask?.cancel() }
         draftTimer?.cancel()
         draftTimer = nil
     }
 
     /// Una traducción por vez: primero las frases terminadas, después la más nueva que se está diciendo.
     private func pump() {
-        guard !isTranslating else { return }
+        guard activeJob == nil else { return }
         let job: Job
         if !finalQueue.isEmpty {
             job = finalQueue.removeFirst()
         } else {
-            guard !presentation.isReadingFinal else { return }
+            guard phase == .listening, let sessionLanguage, !presentation.isReadingFinal else { return }
             let now = ContinuousClock.now
             switch drafts.next(at: now) {
             case .idle:
@@ -521,47 +569,47 @@ final class AppModel: ObservableObject {
                 return
             case .translate(let text):
                 sequence += 1
-                job = Job(seq: sequence, text: text, isFinal: false,
+                job = Job(seq: sequence, language: sessionLanguage, text: text, isFinal: false,
                           recognizedAt: now, previousOriginal: nil)
             }
         }
-        isTranslating = true
+        activeJob = job
         let draftRevision = drafts.revision
         let currentGeneration = generation
         let priorTranslation = history.first.flatMap { $0.original == job.previousOriginal ? $0.spanish : nil }
-        let translationTask = Task { [weak self] in
+        translationTask = Task { [weak self] in
             guard let self else { return }
             var spanish: String?
             var failure: String?
             do {
                 try Task.checkCancellation()
                 spanish = try await self.translator.translate(job.text, previousOriginal: job.previousOriginal,
-                                                               previousSpanish: priorTranslation)
+                                                               previousSpanish: priorTranslation,
+                                                               retryTransientFailure: job.isFinal)
             } catch {
                 failure = error.localizedDescription
             }
             guard currentGeneration == self.generation else { return }
-            self.isTranslating = false
-            self.draftTranslationTask = nil
+            self.activeJob = nil
+            self.translationTask = nil
             if job.isFinal || draftRevision == self.drafts.revision {
                 self.show(job, spanish: spanish, failure: failure)
             }
             self.pump()
         }
-        if !job.isFinal { draftTranslationTask = translationTask }
     }
 
     private func show(_ job: Job, spanish: String?, failure: String?) {
         let trimmed = spanish?.trimmingCharacters(in: .whitespacesAndNewlines) ?? ""
         let translated: String? = trimmed.isEmpty ? nil : trimmed
         if job.isFinal {
-            addToHistory(original: job.text, spanish: translated)
-            if dubbingEnabled, phase == .listening, let translated {
-                dubbing.enqueueFinal(translated, recognizedAt: job.recognizedAt)
-            }
+            addToHistory(original: job.text, spanish: translated, language: job.language)
         }
-        guard job.seq > lastShownSequence else { return }
+        guard phase == .listening, job.seq > lastShownSequence else { return }
         lastShownSequence = job.seq
+        if job.isFinal, dubbingEnabled, let translated {
+            dubbing.enqueueFinal(translated, recognizedAt: job.recognizedAt)
+        }
         guard let translated else {
             guard job.isFinal else { return }
             translationNotice = "Frase sin traducción"
@@ -613,12 +661,24 @@ final class AppModel: ObservableObject {
         dubbing.stop()
         previousFinal = nil
         translationNotice = nil
+        // Un cambio de sesión invalida el traductor, pero conserva el diálogo reconocido.
+        if let activeJob, activeJob.isFinal {
+            addToHistory(original: activeJob.text, spanish: nil, language: activeJob.language)
+        }
+        for job in finalQueue {
+            addToHistory(original: job.text, spanish: nil, language: job.language)
+        }
         finalQueue.removeAll()
         discardDrafts()
-        draftTranslationTask = nil
+        translationTask?.cancel()
+        translationTask = nil
+        activeJob = nil
         drafts = SubtitleDrafts()
-        isTranslating = false
         lastShownSequence = sequence
+        clearPresentation()
+    }
+
+    private func clearPresentation() {
         pageTimer?.cancel()
         pageTimer = nil
         pageDeadline = nil
@@ -628,10 +688,45 @@ final class AppModel: ObservableObject {
 
     // MARK: - Historial
 
-    private func addToHistory(original: String, spanish: String?) {
-        history.insert(HistoryItem(original: original, spanish: spanish, date: Date()), at: 0)
+    func addToHistory(original: String, spanish: String?, language: EpisodeLanguage) {
+        history.insert(HistoryItem(original: original, language: language, spanish: spanish, date: Date()), at: 0)
         if history.count > 200 {
             history.removeLast(history.count - 200)
+        }
+    }
+
+    func retryHistory(_ id: UUID) async {
+        guard let index = history.firstIndex(where: { $0.id == id }) else { return }
+        let item = history[index]
+        guard item.spanish == nil, item.retryState != .translating else { return }
+        history[index].retryState = .translating
+
+        let spanish: String?
+        let state: HistoryItem.RetryState
+        do {
+            let result = try await translateHistory(item.original, item.language)
+                .trimmingCharacters(in: .whitespacesAndNewlines)
+            spanish = result.isEmpty ? nil : result
+            state = result.isEmpty ? .failed("El traductor devolvió una respuesta vacía.") : .idle
+        } catch {
+            spanish = nil
+            state = .failed("No se pudo traducir. \(error.localizedDescription)")
+        }
+
+        // Durante la espera pueden entrar frases o borrarse el historial entero.
+        guard let updated = history.firstIndex(where: { $0.id == id }) else { return }
+        history[updated].spanish = spanish
+        history[updated].retryState = state
+    }
+
+    func recoverHistory(for language: EpisodeLanguage) async {
+        guard recoveringLanguages.insert(language).inserted else { return }
+        defer { recoveringLanguages.remove(language) }
+        let missing = history.reversed().filter {
+            $0.language == language && $0.spanish == nil && $0.retryState != .translating
+        }
+        for item in missing {
+            await retryHistory(item.id)
         }
     }
 
@@ -657,6 +752,7 @@ final class AppModel: ObservableObject {
         case .starting: return "Preparando…"
         case .listening: return translationNotice ?? "Escuchando en \(language.name)…"
         case .paused: return "En pausa · tocá ▶ para seguir"
+        case .stopping: return "Terminando la escucha…"
         }
     }
 

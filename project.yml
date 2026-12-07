@@ -55,6 +55,7 @@ targets:
     sources:
       - path: Tests/VentanitaRenderingTests.swift
       - path: Tests/TraduccionDelDialogoTests.swift
+      - path: Tests/ReintentoHistorialTests.swift
     dependencies:
       - target: SeriesEnEspanol
     settings:

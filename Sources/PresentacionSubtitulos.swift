@@ -1,4 +1,4 @@
-/// Mantiene una frase en lectura y, si el diálogo avanza más rápido, la última que espera.
+/// Presenta las frases terminadas en orden y deja tiempo para leer cada página.
 struct SubtitlePresentation {
     typealias Instant = ContinuousClock.Instant
 
@@ -9,7 +9,9 @@ struct SubtitlePresentation {
     }
 
     private var current: Line?
-    private var pending: Line?
+    // Dos pilas forman una cola: cada frase pasa una sola vez de llegadas a lectura.
+    private var incoming: [Line] = []
+    private var readyToRead: [Line] = []
     private var pages: [String] = []
     private var index = 0
     private var readUntil: Instant?
@@ -28,7 +30,7 @@ struct SubtitlePresentation {
 
     mutating func receive(_ line: Line, at now: Instant, hold: Double, paginate: (String) -> [String]) {
         if isReadingFinal {
-            if line.isFinal { pending = line }
+            if line.isFinal { incoming.append(line) }
             return
         }
         start(line, at: now, hold: hold, paginate: paginate)
@@ -41,9 +43,12 @@ struct SubtitlePresentation {
                 schedulePage(at: now, hold: hold)
                 return
             }
-            if let pending {
-                self.pending = nil
-                start(pending, at: now, hold: hold, paginate: paginate)
+            if readyToRead.isEmpty {
+                swap(&incoming, &readyToRead)
+                readyToRead.reverse()
+            }
+            if let next = readyToRead.popLast() {
+                start(next, at: now, hold: hold, paginate: paginate)
                 return
             }
             self.readUntil = nil

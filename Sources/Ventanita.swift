@@ -8,7 +8,6 @@ struct SubtitleFrame: Equatable {
     var spanish: String = ""
     var original: String = ""
     var status: String = ""
-    var showOriginal: Bool = false
     var fontScale: Double = 1.0
 }
 
@@ -192,9 +191,19 @@ final class SubtitlePiP: NSObject, ObservableObject, AVPictureInPictureControlle
         UIFont.systemFont(ofSize: 76 * fontScale(scale), weight: .bold)
     }
 
-    static func pages(for text: String, fontScale: Double) -> [String] {
+    static func pages(for text: String, fontScale: Double, maxLines: Int = 2) -> [String] {
         SubtitlePagination.pages(for: text, font: spanishFont(fontScale) as CTFont,
-                                 width: renderSize.width - 2 * horizontalInset)
+                                 width: renderSize.width - 2 * horizontalInset, maxLines: maxLines)
+    }
+
+    static func layout(for line: SubtitlePresentation.Line, fontScale: Double,
+                       showOriginal: Bool) -> SubtitlePresentation.Layout {
+        // No hay alineación entre oraciones cuando el reconocedor entrega varias en un turno.
+        if showOriginal, let original = SubtitlePagination.singleSentence(in: line.original),
+           SubtitlePagination.singleSentence(in: line.text) != nil {
+            return .init(pages: pages(for: line.text, fontScale: fontScale, maxLines: 1), original: original)
+        }
+        return .init(pages: pages(for: line.text, fontScale: fontScale), original: "")
     }
 
     private static func draw(_ frame: SubtitleFrame, in rect: CGRect) {
@@ -213,7 +222,7 @@ final class SubtitlePiP: NSObject, ObservableObject, AVPictureInPictureControlle
         let font = spanishFont(frame.fontScale)
         let lineGap = font.pointSize * 0.16
         let original = frame.original.split(whereSeparator: \.isNewline).joined(separator: " ")
-        let showOriginal = frame.showOriginal && !original.isEmpty
+        let showOriginal = lines.count == 1 && !original.isEmpty
         let originalFont = UIFont.systemFont(ofSize: 44 * fontScale(frame.fontScale))
         let originalSpace = showOriginal ? originalFont.lineHeight + 20 : 0
         let spanishHeight = CGFloat(lines.count) * font.lineHeight + CGFloat(lines.count - 1) * lineGap

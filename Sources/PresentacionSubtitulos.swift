@@ -8,17 +8,25 @@ struct SubtitlePresentation {
         let isFinal: Bool
     }
 
+    struct Layout {
+        var pages: [String]
+        let original: String
+    }
+
+    typealias Paginator = (Line) -> Layout
+
     private var current: Line?
     // Dos pilas forman una cola: cada frase pasa una sola vez de llegadas a lectura.
     private var incoming: [Line] = []
     private var readyToRead: [Line] = []
-    private var pages: [String] = []
+    private var layout = Layout(pages: [], original: "")
+    private var consumedCharacters = 0
     private var index = 0
     private var readUntil: Instant?
     private var clearAt: Instant?
 
-    var text: String { pages.isEmpty ? "" : pages[index] }
-    var original: String { current?.original ?? "" }
+    var text: String { layout.pages.isEmpty ? "" : layout.pages[index] }
+    var original: String { layout.original }
     var isReadingFinal: Bool { readUntil != nil }
     var nextChange: Instant? { readUntil ?? clearAt }
 
@@ -28,7 +36,7 @@ struct SubtitlePresentation {
         return true
     }
 
-    mutating func receive(_ line: Line, at now: Instant, hold: Double, paginate: (String) -> [String]) {
+    mutating func receive(_ line: Line, at now: Instant, hold: Double, paginate: Paginator) {
         if isReadingFinal {
             if line.isFinal { incoming.append(line) }
             return
@@ -36,9 +44,10 @@ struct SubtitlePresentation {
         start(line, at: now, hold: hold, paginate: paginate)
     }
 
-    mutating func advance(at now: Instant, hold: Double, paginate: (String) -> [String]) {
+    mutating func advance(at now: Instant, hold: Double, paginate: Paginator) {
         if let readUntil, now >= readUntil {
-            if index + 1 < pages.count {
+            if index + 1 < layout.pages.count {
+                consumedCharacters += Self.nonWhitespaceCount(text)
                 index += 1
                 schedulePage(at: now, hold: hold)
                 return
@@ -57,35 +66,47 @@ struct SubtitlePresentation {
     }
 
     /// Busca en las nuevas páginas el inicio de la que se estaba leyendo.
-    mutating func resize(at now: Instant, hold: Double, paginate: (String) -> [String]) {
+    mutating func resize(at now: Instant, hold: Double, paginate: Paginator) {
         guard let current else { return }
-        let offset = pages.prefix(index).reduce(0) { $0 + Self.nonWhitespaceCount($1) }
-        pages = paginate(current.text)
-        guard !pages.isEmpty else {
+        let previousPage = text
+        layout = paginate(current)
+        guard !layout.pages.isEmpty else {
             self = SubtitlePresentation()
             return
         }
         index = 0
         if current.isFinal {
-            var end = Self.nonWhitespaceCount(pages[index])
-            while end <= offset && index + 1 < pages.count {
+            var remaining = consumedCharacters
+            while index + 1 < layout.pages.count {
+                let count = Self.nonWhitespaceCount(layout.pages[index])
+                guard remaining >= count else { break }
+                remaining -= count
                 index += 1
-                end += Self.nonWhitespaceCount(pages[index])
             }
+            // Si el nuevo renglón abarca texto ya leído, comenzar en el primer carácter pendiente.
+            let rest = layout.pages[index].drop { character in
+                if character.isWhitespace { return true }
+                guard remaining > 0 else { return false }
+                remaining -= 1
+                return true
+            }
+            layout.pages[index] = String(rest)
         } else {
-            index = pages.count - 1
+            index = layout.pages.count - 1
         }
+        guard previousPage != text else { return }
         schedulePage(at: now, hold: hold)
     }
 
-    private mutating func start(_ line: Line, at now: Instant, hold: Double, paginate: (String) -> [String]) {
-        pages = paginate(line.text)
-        guard !pages.isEmpty else {
+    private mutating func start(_ line: Line, at now: Instant, hold: Double, paginate: Paginator) {
+        layout = paginate(line)
+        guard !layout.pages.isEmpty else {
             self = SubtitlePresentation()
             return
         }
         current = line
-        index = line.isFinal ? 0 : pages.count - 1
+        consumedCharacters = 0
+        index = line.isFinal ? 0 : layout.pages.count - 1
         schedulePage(at: now, hold: hold)
     }
 

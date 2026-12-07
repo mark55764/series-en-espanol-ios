@@ -30,6 +30,34 @@ enum PaginadoTests {
         precondition(pages(" \n\t").isEmpty)
         precondition(pages("Aquí\r\nAllí\nAllá") == ["Aquí\nAllí", "Allá"])
 
+        // Todas estas réplicas caben físicamente en un renglón.
+        let replies = "Sí. No. Ya. ¿Sí?¿Sí?¡Sí!«¡Vale!». Bien."
+        let wide = width(replies) + 1
+        let paired = SubtitlePagination.pages(for: replies, font: font, width: wide)
+        precondition(paired == ["Sí.\nNo.", "Ya.\n¿Sí?", "¿Sí?\n¡Sí!", "«¡Vale!».\nBien."])
+        let onePerPage = SubtitlePagination.pages(for: replies, font: font, width: wide, maxLines: 1)
+        precondition(onePerPage == ["Sí.", "No.", "Ya.", "¿Sí?", "¿Sí?", "¡Sí!", "«¡Vale!».", "Bien."])
+        precondition(SubtitlePagination.pages(for: "sí. no. vení. ya.", font: font, width: wide)
+                     == ["sí.\nno.", "vení.\nya."])
+        precondition(SubtitlePagination.pages(for: "«sí.» no.", font: font, width: wide) == ["«sí.»\nno."])
+        precondition(SubtitlePagination.singleSentence(in: replies) == nil)
+        precondition(SubtitlePagination.singleSentence(in: "Sí.\nSí.") == nil)
+        precondition(SubtitlePagination.singleSentence(in: "  “¡Ya!”  ") == "“¡Ya!”")
+        precondition(SubtitlePagination.singleSentence(in: "   ") == nil)
+
+        let asides = "«¿Quién?», preguntó el Sr. J. R. Pérez."
+        let price = "La Dra. Wu pagó 3.50 euros."
+        precondition(SubtitlePagination.singleSentence(in: asides) == asides)
+        precondition(SubtitlePagination.singleSentence(in: price) == price)
+        precondition(SubtitlePagination.pages(for: asides + " " + price, font: font, width: wide * 2)
+                     == [asides + "\n" + price])
+        precondition(SubtitlePagination.pages(for: "「好。」「好！」真的？好。", font: font, width: wide)
+                     == ["「好。」\n「好！」", "真的？\n好。"])
+
+        let narrow = SubtitlePagination.pages(for: dialogue, font: font, width: width("Dónde") + 1, maxLines: 1)
+        precondition(narrow.count > 2 && narrow.allSatisfy { !$0.contains("\n") })
+        precondition(narrow.joined().filter { !$0.isWhitespace } == dialogue.filter { !$0.isWhitespace })
+
         let chinese = "今天晚上我们一起去火车站接他好不好？"
         let longWord = "anticonstitucionalísimamente"
         for source in [chinese, longWord] {

@@ -5,52 +5,88 @@ import XCTest
 
 final class VentanitaRenderingTests: XCTestCase {
     @MainActor
-    func testTwoSpanishLinesFitWithAndWithoutOriginal() async throws {
+    func testLongSentenceFitsInTwoRowsIncludingOriginal() throws {
         let dialogue = "Regresa a casa cuando llegues al pueblo y pasa por el mercado para recoger los mapas."
-        let imageContext = CIContext(options: [.useSoftwareRenderer: true])
-        let colorSpace = try XCTUnwrap(CGColorSpace(name: CGColorSpace.sRGB))
+        let source = "你到家以后给我打电话。"
+        let line = SubtitlePresentation.Line(text: dialogue, original: source, isFinal: true)
+        let safeArea = CGRect(origin: .zero, size: SubtitlePiP.renderSize).insetBy(dx: 24, dy: 12)
         for scale in [1.0, 1.4] {
-            let pages = SubtitlePiP.pages(for: dialogue, fontScale: scale)
-            let page = try XCTUnwrap(pages.first)
-            let lines = page.components(separatedBy: "\n")
-            XCTAssertEqual(lines.count, 2)
-
-            var frame = SubtitleFrame(spanish: page, original: "你到家以后给我打电话。", fontScale: scale)
-            // Cada línea, dibujada sola, da la referencia de tinta completa en este mismo SDK.
-            let reference = try lines.map { line in
-                var single = frame
-                single.spanish = line
-                let pixels = try XCTUnwrap(SubtitlePiP.makePixelBuffer(single))
-                return try XCTUnwrap(ink(in: pixels).spanish.first)
-            }
-            for showOriginal in [true, false] {
-                frame.showOriginal = showOriginal
+            for bilingual in [true, false] {
+                let layout = SubtitlePiP.layout(for: line, fontScale: scale, showOriginal: bilingual)
+                XCTAssertEqual(layout.original, bilingual ? source : "")
+                XCTAssertEqual(layout.pages.joined(separator: " ").split(whereSeparator: \.isWhitespace),
+                               dialogue.split(whereSeparator: \.isWhitespace))
+                let page = try XCTUnwrap(layout.pages.first)
+                let lines = page.components(separatedBy: "\n")
+                let frame = SubtitleFrame(spanish: page, original: layout.original, fontScale: scale)
                 let buffer = try XCTUnwrap(SubtitlePiP.makePixelBuffer(frame))
-                let image = CIImage(cvPixelBuffer: buffer)
-                let png = try XCTUnwrap(imageContext.pngRepresentation(of: image, format: .RGBA8, colorSpace: colorSpace))
-                let sample = XCTAttachment(data: png, uniformTypeIdentifier: "public.png")
-                let mode = showOriginal ? "bilingue" : "espanol"
-                sample.name = "subtitulos-\(Int((100 * scale).rounded()))-\(mode)"
-                sample.lifetime = .keepAlways
-                add(sample)
                 let result = try ink(in: buffer)
-                let safeArea = CGRect(origin: .zero, size: SubtitlePiP.renderSize).insetBy(dx: 24, dy: 12)
-                XCTAssertEqual(result.spanish.count, 2, "Escala \(scale), original \(showOriginal)")
-                for (actual, entireLine) in zip(result.spanish, reference) {
+                XCTAssertEqual(result.spanish.count, bilingual ? 1 : 2)
+                for (actual, text) in zip(result.spanish, lines) {
+                    // Comparar con toda la tinta de esa línea dibujada sola por el mismo SDK.
+                    let reference = SubtitleFrame(spanish: text, fontScale: scale)
+                    let pixels = try XCTUnwrap(SubtitlePiP.makePixelBuffer(reference))
+                    let entireLine = try XCTUnwrap(ink(in: pixels).spanish.first)
                     XCTAssertTrue(safeArea.contains(actual))
                     XCTAssertEqual(actual.width, entireLine.width, accuracy: 2)
                     XCTAssertEqual(actual.height, entireLine.height, accuracy: 2)
                 }
-                if showOriginal {
+                if bilingual {
                     XCTAssertTrue(safeArea.contains(result.original))
-                    let firstLine = try XCTUnwrap(result.spanish.first)
                     XCTAssertFalse(result.original.isNull)
+                    let firstLine = try XCTUnwrap(result.spanish.first)
                     XCTAssertLessThan(result.original.maxY, firstLine.minY)
                 } else {
                     XCTAssertTrue(result.original.isNull)
                 }
+                let mode = bilingual ? "bilingue" : "espanol"
+                try attach(buffer, name: "subtitulos-\(Int((100 * scale).rounded()))-\(mode)")
             }
         }
+    }
+
+    @MainActor
+    func testShortDialogueShowsTwoTurnsPerPageEvenWithOriginalEnabled() throws {
+        let line = SubtitlePresentation.Line(text: "¿Venís? Sí. ¿Ahora? Enseguida.",
+                                             original: "你来吗？对。现在吗？马上。", isFinal: true)
+        for bilingual in [false, true] {
+            let paginate: SubtitlePresentation.Paginator = {
+                SubtitlePiP.layout(for: $0, fontScale: 1, showOriginal: bilingual)
+            }
+            var presentation = SubtitlePresentation()
+            presentation.receive(line, at: .now, hold: 4, paginate: paginate)
+            for (index, page) in ["¿Venís?\nSí.", "¿Ahora?\nEnseguida."].enumerated() {
+                XCTAssertEqual(presentation.text, page)
+                XCTAssertTrue(presentation.original.isEmpty)
+                let frame = SubtitleFrame(spanish: presentation.text, original: presentation.original)
+                let buffer = try XCTUnwrap(SubtitlePiP.makePixelBuffer(frame))
+                let result = try ink(in: buffer)
+                XCTAssertEqual(result.spanish.count, 2)
+                XCTAssertTrue(result.original.isNull)
+                if !bilingual { try attach(buffer, name: "dialogo-pagina-\(index + 1)") }
+                let deadline = try XCTUnwrap(presentation.nextChange)
+                presentation.advance(at: deadline, hold: 4, paginate: paginate)
+            }
+        }
+
+        let abbreviated = SubtitlePresentation.Line(text: "¿La Dra. Li? Sí. No. Ya.",
+                                                   original: "", isFinal: true)
+        XCTAssertEqual(SubtitlePiP.layout(for: abbreviated, fontScale: 1, showOriginal: false).pages,
+                       ["¿La Dra. Li?\nSí.", "No.\nYa."])
+
+        let uneven = SubtitlePresentation.Line(text: "Ya voy.", original: "你来吗？好。", isFinal: true)
+        XCTAssertTrue(SubtitlePiP.layout(for: uneven, fontScale: 1, showOriginal: true).original.isEmpty)
+    }
+
+    private func attach(_ buffer: CVPixelBuffer, name: String) throws {
+        let context = CIContext(options: [.useSoftwareRenderer: true])
+        let colorSpace = try XCTUnwrap(CGColorSpace(name: CGColorSpace.sRGB))
+        let png = try XCTUnwrap(context.pngRepresentation(of: CIImage(cvPixelBuffer: buffer),
+                                                          format: .RGBA8, colorSpace: colorSpace))
+        let sample = XCTAttachment(data: png, uniformTypeIdentifier: "public.png")
+        sample.name = name
+        sample.lifetime = .keepAlways
+        add(sample)
     }
 
     /// Lee las filas BGRA del fotograma, separando las líneas blancas de la tinta coral.
@@ -64,7 +100,7 @@ final class VentanitaRenderingTests: XCTestCase {
         let stride = CVPixelBufferGetBytesPerRow(buffer)
         var lines: [CGRect] = []
         var original = CGRect.null
-        var previousRow = -2
+        var previousRow = -100
         for y in 0..<CVPixelBufferGetHeight(buffer) {
             let row = bytes.advanced(by: y * stride)
             var spanishLeft = width, spanishRight = -1
@@ -85,7 +121,7 @@ final class VentanitaRenderingTests: XCTestCase {
             }
             if spanishRight >= spanishLeft {
                 let band = CGRect(x: spanishLeft, y: y, width: spanishRight - spanishLeft + 1, height: 1)
-                if y == previousRow + 1 {
+                if y - previousRow <= 8 {
                     lines[lines.count - 1] = lines[lines.count - 1].union(band)
                 } else {
                     lines.append(band)

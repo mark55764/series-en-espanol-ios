@@ -1,4 +1,6 @@
+import CoreText
 import SwiftUI
+import UIKit
 import Translation
 
 struct PantallaPrincipal: View {
@@ -24,6 +26,9 @@ struct PantallaPrincipal: View {
         }
         .background(Tema.fondo.ignoresSafeArea())
         .scrollIndicators(.hidden)
+        .sheet(isPresented: $historialAbierto) {
+            LectorHistorial()
+        }
         .translationTask(model.translationConfig) { session in
             await model.runTranslationPreparation(session)
         }
@@ -138,7 +143,7 @@ struct PantallaPrincipal: View {
             Toggle(isOn: $model.showOriginal) {
                 VStack(alignment: .leading, spacing: 2) {
                     Text("Mostrar también el original").foregroundStyle(.white)
-                    Text("Agrega una línea en \(model.language.name) sobre el español.")
+                    Text("Muestra ambos idiomas cuando cada uno tiene una sola oración. El original completo está en Historial.")
                         .font(.footnote).foregroundStyle(Tema.textoSuave)
                 }
             }
@@ -155,49 +160,18 @@ struct PantallaPrincipal: View {
     }
 
     private var historial: some View {
-        Tarjeta {
-            DisclosureGroup(isExpanded: $historialAbierto) {
-                if model.history.isEmpty {
-                    Text("Las frases terminadas aparecen acá.")
-                        .font(.subheadline)
-                        .foregroundStyle(Tema.textoSuave)
-                } else {
-                    HStack(spacing: 20) {
-                        Button("Copiar") { model.copyHistory() }
-                        Button("Borrar", role: .destructive) { model.clearHistory() }
-                    }
-                    .frame(maxWidth: .infinity, alignment: .trailing)
-                    LazyVStack(alignment: .leading, spacing: 14) {
-                        ForEach(model.history) { item in
-                            VStack(alignment: .leading, spacing: 4) {
-                                Text(item.spanish ?? "Sin traducción")
-                                    .foregroundStyle(.white)
-                                if model.showOriginal || item.spanish == nil {
-                                    Text(item.spanish == nil ? "Original: \(item.original)" : item.original)
-                                        .font(.footnote)
-                                        .foregroundStyle(Tema.textoSuave)
-                                }
-                                if item.spanish == nil {
-                                    if case .failed(let message) = item.retryState {
-                                        Text(message)
-                                            .font(.footnote)
-                                            .foregroundStyle(Tema.textoSuave)
-                                    }
-                                    Button(item.retryState == .translating ? "Traduciendo…" : "Reintentar") {
-                                        Task { await model.retryHistory(item.id) }
-                                    }
-                                    .disabled(item.retryState == .translating)
-                                }
-                            }
-                            .textSelection(.enabled)
-                        }
-                    }
+        Button {
+            historialAbierto = true
+        } label: {
+            Tarjeta {
+                HStack {
+                    TituloSeccion(texto: "Historial")
+                    Spacer()
+                    Image(systemName: "chevron.right").foregroundStyle(Tema.textoSuave)
                 }
-            } label: {
-                TituloSeccion(texto: "Historial")
             }
-            .tint(Tema.coral)
         }
+        .buttonStyle(.plain)
     }
 
     private var comoSeUsa: some View {
@@ -232,6 +206,159 @@ struct PantallaPrincipal: View {
         Text("Todo pasa dentro del iPhone: escucha por el micrófono, no graba ni comparte la pantalla y el audio no sale del teléfono.")
             .font(.footnote)
             .foregroundStyle(Tema.textoSuave)
+    }
+}
+
+/// Guarda la frase seleccionada aunque lleguen otras mientras se lee.
+private struct LectorHistorial: View {
+    @EnvironmentObject private var model: AppModel
+    @Environment(\.dismiss) private var cerrar
+    @State private var seleccion: HistoryItem?
+    @State private var paginas: [String] = []
+    @State private var pagina = 0
+    @State private var verOriginal = false
+    @State private var anchoTexto: CGFloat = 0
+    @ScaledMetric(relativeTo: .title2) private var tamano: CGFloat = 22
+
+    private var fuente: UIFont {
+        UIFont.systemFont(ofSize: tamano * CGFloat(model.fontScale), weight: .semibold)
+    }
+
+    var body: some View {
+        NavigationStack {
+            ScrollView {
+                if let entrada = seleccion {
+                    lector(entrada)
+                } else {
+                    Text("Las frases terminadas aparecen acá.")
+                        .foregroundStyle(Tema.textoSuave)
+                }
+            }
+            .padding()
+            .frame(maxWidth: .infinity)
+            .navigationTitle("Historial")
+            .navigationBarTitleDisplayMode(.inline)
+            .toolbar {
+                ToolbarItem(placement: .cancellationAction) {
+                    Button("Cerrar") { cerrar() }
+                }
+                ToolbarItem(placement: .primaryAction) {
+                    Menu {
+                        Button("Copiar historial") { model.copyHistory() }
+                        Button("Borrar historial", role: .destructive) {
+                            model.clearHistory()
+                            seleccionar(nil)
+                        }
+                    } label: {
+                        Label("Acciones del historial", systemImage: "ellipsis.circle")
+                    }
+                    .disabled(model.history.isEmpty)
+                }
+            }
+        }
+        .tint(Tema.coral)
+        .onChange(of: fuente.pointSize) { _, _ in reajustarPaginas() }
+        .onChange(of: model.history, initial: true) { _, historial in
+            guard let ultima = historial.first else {
+                seleccionar(nil)
+                return
+            }
+            guard let anterior = seleccion else {
+                seleccionar(ultima)
+                return
+            }
+            if let actual = historial.first(where: { $0.id == anterior.id }), actual != anterior {
+                if actual.spanish != anterior.spanish && !verOriginal {
+                    seleccionar(actual)
+                } else {
+                    seleccion = actual
+                }
+            }
+        }
+    }
+
+    private func lector(_ entrada: HistoryItem) -> some View {
+        let historial = model.history
+        let indice = historial.firstIndex { $0.id == entrada.id } ?? historial.count
+        let anterior = indice + 1 < historial.count ? historial[indice + 1] : nil
+        let siguiente = indice > 0 ? historial[indice - 1] : nil
+        return VStack(alignment: .leading, spacing: 20) {
+            if entrada.spanish != nil {
+                Picker("Idioma de lectura", selection: $verOriginal) {
+                    Text("Español").tag(false)
+                    Text("Original · " + entrada.language.title).tag(true)
+                }
+                .pickerStyle(.segmented)
+                .onChange(of: verOriginal) { _, _ in seleccionar(entrada) }
+            } else {
+                Text("Sin traducción · Original en " + entrada.language.name)
+                    .font(.subheadline)
+            }
+
+            Tarjeta {
+                Text(paginas.indices.contains(pagina) ? paginas[pagina] : "")
+                    .font(Font(fuente as CTFont))
+                    .foregroundStyle(.white)
+                    .multilineTextAlignment(.center)
+                    .fixedSize(horizontal: false, vertical: true)
+                    .frame(maxWidth: .infinity)
+                    .textSelection(.enabled)
+                    .onGeometryChange(for: CGFloat.self) { $0.size.width } action: { ancho in
+                        anchoTexto = ancho
+                        reajustarPaginas()
+                    }
+            }
+            if paginas.count > 1 {
+                Text("Parte \(pagina + 1) de \(paginas.count)")
+                    .font(.footnote)
+                    .foregroundStyle(Tema.textoSuave)
+            }
+
+            if entrada.spanish == nil && indice < historial.count {
+                if case .failed(let mensaje) = entrada.retryState {
+                    Text(mensaje).font(.footnote)
+                }
+                Button(entrada.retryState == .translating ? "Traduciendo…" : "Reintentar") {
+                    Task { await model.retryHistory(entrada.id) }
+                }
+                .disabled(entrada.retryState == .translating)
+            }
+
+            HStack {
+                Button("Anterior") {
+                    if pagina > 0 { pagina -= 1 }
+                    else if let anterior { seleccionar(anterior, desdeElFinal: true) }
+                }
+                .disabled(pagina == 0 && anterior == nil)
+                Spacer()
+                Button("Siguiente") {
+                    if pagina + 1 < paginas.count { pagina += 1 }
+                    else if let siguiente { seleccionar(siguiente) }
+                }
+                .disabled(pagina + 1 >= paginas.count && siguiente == nil)
+            }
+            .buttonStyle(.bordered)
+        }
+    }
+
+    private func seleccionar(_ entrada: HistoryItem?, desdeElFinal: Bool = false) {
+        seleccion = entrada
+        let texto = entrada.map { verOriginal ? $0.original : ($0.spanish ?? $0.original) } ?? ""
+        paginas = SubtitlePagination.pages(for: texto, font: fuente as CTFont, width: anchoTexto)
+        pagina = desdeElFinal ? max(0, paginas.count - 1) : 0
+    }
+
+    private func reajustarPaginas() {
+        let leidos = paginas.prefix(pagina).joined().filter { !$0.isWhitespace }.count
+        seleccionar(seleccion)
+        var fin = 0
+        for (indice, parte) in paginas.enumerated() {
+            fin += parte.filter { !$0.isWhitespace }.count
+            if fin > leidos {
+                pagina = indice
+                break
+            }
+        }
     }
 }
 

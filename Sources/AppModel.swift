@@ -70,15 +70,15 @@ final class AppModel: ObservableObject {
         didSet {
             defaults.set(fontScale, forKey: Keys.fontScale)
             guard fontScale != oldValue else { return }
-            presentation.resize(at: .now, hold: holdSeconds, paginate: paginator)
-            updatePresentation()
+            resizePresentation()
         }
     }
 
     @Published var showOriginal: Bool {
         didSet {
             defaults.set(showOriginal, forKey: Keys.showOriginal)
-            refreshOverlay()
+            guard showOriginal != oldValue else { return }
+            resizePresentation()
         }
     }
 
@@ -630,9 +630,15 @@ final class AppModel: ObservableObject {
         updatePresentation()
     }
 
-    private var paginator: (String) -> [String] {
+    private var paginator: SubtitlePresentation.Paginator {
         let scale = fontScale
-        return { SubtitlePiP.pages(for: $0, fontScale: scale) }
+        let bilingual = showOriginal
+        return { SubtitlePiP.layout(for: $0, fontScale: scale, showOriginal: bilingual) }
+    }
+
+    private func resizePresentation() {
+        presentation.resize(at: .now, hold: holdSeconds, paginate: paginator)
+        updatePresentation()
     }
 
     private func updatePresentation() {
@@ -760,7 +766,6 @@ final class AppModel: ObservableObject {
         pip.render(SubtitleFrame(spanish: presentation.text,
                                  original: presentation.original,
                                  status: overlayStatus,
-                                 showOriginal: showOriginal,
                                  fontScale: fontScale))
     }
 }

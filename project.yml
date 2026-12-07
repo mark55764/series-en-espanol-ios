@@ -54,6 +54,7 @@ targets:
     platform: iOS
     sources:
       - path: Tests/VentanitaRenderingTests.swift
+      - path: Tests/TraduccionDelDialogoTests.swift
     dependencies:
       - target: SeriesEnEspanol
     settings:

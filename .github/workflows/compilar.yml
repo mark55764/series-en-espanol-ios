@@ -85,11 +85,12 @@ jobs:
             build 2>&1 | tee build.log
           test -d build/Release-iphoneos/SeriesEnEspanol.app || { echo "No se generó la app"; grep -E "error" build.log | head -80; exit 1; }
 
-      - name: Verificar subtítulos en el simulador
+      - name: Probar diálogo y subtítulos en el simulador
         run: |
           xcodebuild test -quiet -project SeriesEnEspanol.xcodeproj -scheme SeriesEnEspanol \
             -destination "platform=iOS Simulator,id=$SIMULATOR_ID" -parallel-testing-enabled NO \
             CODE_SIGNING_ALLOWED=YES CODE_SIGN_IDENTITY=- -resultBundlePath "$RUNNER_TEMP/ventanita.xcresult"
+          xcrun xcresulttool get test-results tests --path "$RUNNER_TEMP/ventanita.xcresult" --compact
           xcrun xcresulttool export attachments --path "$RUNNER_TEMP/ventanita.xcresult" --output-path "$RUNNER_TEMP/capturas"
 
       - uses: actions/upload-artifact@v7

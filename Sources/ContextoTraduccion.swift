@@ -34,33 +34,60 @@ struct SubtitleTranslationContext {
     /// Si el traductor no conserva las marcas, exige que la línea previa siga completa y separada.
     func currentTranslation(in plain: String) -> String? {
         let lines = plain.split(whereSeparator: \.isNewline)
-        guard lines.count == 2, Self.normalized(lines[0]) == Self.normalized(previousSpanish) else { return nil }
-        return Self.subtitle(String(lines[1]))
+        guard lines.count == 2, matchesPrevious(String(lines[0])) else { return nil }
+        return verifiedCurrent(String(lines[1]))
     }
 
     func currentTranslation(in aligned: AttributedString) -> String? {
-        var sawPrevious = false
+        var previousPart = ""
         var currentPart = ""
+        var readingCurrent = false
         for (isCurrent, range) in aligned.runs[CurrentTurn.self] {
             let fragment = String(aligned.characters[range])
             switch isCurrent {
             case false:
-                guard currentPart.isEmpty else { return nil }
-                if Self.subtitle(fragment) != nil { sawPrevious = true }
+                guard !readingCurrent else { return nil }
+                previousPart += fragment
             case true:
-                guard sawPrevious else { return nil }
+                if !readingCurrent {
+                    guard matchesPrevious(previousPart) else { return nil }
+                    readingCurrent = true
+                }
                 currentPart += fragment
             default:
                 // El traductor puede dejar los espacios entre palabras sin marcar.
                 guard fragment.allSatisfy(\.isWhitespace) else { return nil }
-                if !currentPart.isEmpty { currentPart += fragment }
+                if readingCurrent {
+                    currentPart += fragment
+                } else {
+                    previousPart += fragment
+                }
             }
         }
-        return Self.subtitle(currentPart)
+        return verifiedCurrent(currentPart)
     }
 
-    private static func normalized(_ text: some StringProtocol) -> String {
+    private func verifiedCurrent(_ text: String) -> String? {
+        guard let translation = Self.subtitle(text) else { return nil }
+        // Si otra intervención reproduce exactamente la traducción anterior, comprobarla por sí sola.
+        if current.trimmingCharacters(in: .whitespacesAndNewlines) != previous,
+           Self.normalized(translation) == Self.normalized(previousSpanish) { return nil }
+        return translation
+    }
+
+    private func matchesPrevious(_ text: String) -> Bool {
+        guard let prior = Self.subtitle(text) else { return false }
+        return Self.normalized(prior) == Self.normalized(previousSpanish)
+    }
+
+    /// Tolera diferencias de composición tipográfica, conservando los signos, las tildes y las cifras.
+    private static func normalized(_ text: String) -> String {
         text.split(whereSeparator: \.isWhitespace).joined(separator: " ").lowercased()
+            .replacingOccurrences(of: "¿ ", with: "¿")
+            .replacingOccurrences(of: "¡ ", with: "¡")
+            .replacingOccurrences(of: " ?", with: "?")
+            .replacingOccurrences(of: " !", with: "!")
+            .replacingOccurrences(of: "…", with: "...")
     }
 
     private static func subtitle(_ text: String) -> String? {

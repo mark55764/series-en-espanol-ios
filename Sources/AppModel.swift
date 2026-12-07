@@ -7,7 +7,7 @@ import UIKit
 struct HistoryItem: Identifiable, Equatable {
     let id = UUID()
     let original: String
-    let spanish: String
+    let spanish: String?
     let date: Date
 }
 
@@ -125,7 +125,7 @@ final class AppModel: ObservableObject {
     private var pageTimer: Task<Void, Never>?
     private var pageDeadline: ContinuousClock.Instant?
     private var progressTask: Task<Void, Never>?
-    private var translationProblem = false
+    private var translationNotice: String?
 
     init() {
         let stored = UserDefaults.standard
@@ -266,7 +266,8 @@ final class AppModel: ObservableObject {
             preparation = .checking
             await refreshPreparation()
             if preparation == .ready {
-                translationProblem = false
+                translationNotice = nil
+                refreshOverlay()
                 status = isRunning ? "Listo: ya traduce al español." : "Listo. Tocá Empezar."
             }
         } catch {
@@ -406,7 +407,7 @@ final class AppModel: ObservableObject {
         engine.isPaused = false
         pip.paused = false
         pip.startRefreshing()
-        translationProblem = !translationReady
+        translationNotice = translationReady ? nil : "Prepará la traducción al español"
         if translationReady {
             status = "Escuchando. Poné el episodio en DramaBox con el parlante."
         } else {
@@ -551,29 +552,31 @@ final class AppModel: ObservableObject {
     }
 
     private func show(_ job: Job, spanish: String?, failure: String?) {
-        let translated = spanish?.trimmingCharacters(in: .whitespacesAndNewlines) ?? ""
+        let trimmed = spanish?.trimmingCharacters(in: .whitespacesAndNewlines) ?? ""
+        let translated: String? = trimmed.isEmpty ? nil : trimmed
         if job.isFinal {
             addToHistory(original: job.text, spanish: translated)
-            if dubbingEnabled, phase == .listening, !translated.isEmpty {
+            if dubbingEnabled, phase == .listening, let translated {
                 dubbing.enqueueFinal(translated, recognizedAt: job.recognizedAt)
             }
         }
-        // Nunca mostrar algo más viejo que lo que ya está en pantalla.
         guard job.seq > lastShownSequence else { return }
         lastShownSequence = job.seq
-        if translated.isEmpty {
-            if !translationProblem {
-                translationProblem = true
-                status = "No se pudo traducir (\(failure ?? "sin respuesta")). Muestro el original. Tocá Preparar \(language.name) y español."
-            }
-        } else {
-            if translationProblem {
-                translationProblem = false
-                status = "Escuchando el episodio."
-            }
+        guard let translated else {
+            guard job.isFinal else { return }
+            translationNotice = "Frase sin traducción"
+            status = "No se pudo traducir la frase (\(failure ?? "sin respuesta")). El original está en el historial."
+            // Conservá cualquier frase terminada durante todo su tiempo de lectura.
+            _ = presentation.clearVisibleDraft()
+            updatePresentation()
+            return
         }
-        let line = SubtitlePresentation.Line(text: translated.isEmpty ? job.text : translated,
-                                             original: translated.isEmpty || translated == job.text ? "" : job.text,
+        if translationNotice != nil {
+            translationNotice = nil
+            status = "Escuchando el episodio."
+        }
+        let line = SubtitlePresentation.Line(text: translated,
+                                             original: translated == job.text ? "" : job.text,
                                              isFinal: job.isFinal)
         presentation.receive(line, at: .now, hold: holdSeconds, paginate: paginator)
         updatePresentation()
@@ -609,6 +612,7 @@ final class AppModel: ObservableObject {
         generation += 1
         dubbing.stop()
         previousFinal = nil
+        translationNotice = nil
         finalQueue.removeAll()
         discardDrafts()
         draftTranslationTask = nil
@@ -624,7 +628,7 @@ final class AppModel: ObservableObject {
 
     // MARK: - Historial
 
-    private func addToHistory(original: String, spanish: String) {
+    private func addToHistory(original: String, spanish: String?) {
         history.insert(HistoryItem(original: original, spanish: spanish, date: Date()), at: 0)
         if history.count > 200 {
             history.removeLast(history.count - 200)
@@ -634,7 +638,8 @@ final class AppModel: ObservableObject {
     func copyHistory() {
         guard !history.isEmpty else { return }
         let text = history.reversed().map { item in
-            item.spanish.isEmpty ? item.original : "\(item.spanish)\n(\(item.original))"
+            if let spanish = item.spanish { return "\(spanish)\n(\(item.original))" }
+            return "Sin traducción\nOriginal: \(item.original)"
         }.joined(separator: "\n\n")
         UIPasteboard.general.string = text
         status = "Copié el historial."
@@ -650,7 +655,7 @@ final class AppModel: ObservableObject {
         switch phase {
         case .idle: return "Tocá Empezar en Series en español"
         case .starting: return "Preparando…"
-        case .listening: return "Escuchando en \(language.name)…"
+        case .listening: return translationNotice ?? "Escuchando en \(language.name)…"
         case .paused: return "En pausa · tocá ▶ para seguir"
         }
     }

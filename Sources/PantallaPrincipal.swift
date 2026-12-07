@@ -170,10 +170,10 @@ struct PantallaPrincipal: View {
                     LazyVStack(alignment: .leading, spacing: 14) {
                         ForEach(model.history) { item in
                             VStack(alignment: .leading, spacing: 4) {
-                                Text(item.spanish.isEmpty ? item.original : item.spanish)
+                                Text(item.spanish ?? "Sin traducción")
                                     .foregroundStyle(.white)
-                                if model.showOriginal && !item.spanish.isEmpty {
-                                    Text(item.original)
+                                if model.showOriginal || item.spanish == nil {
+                                    Text(item.spanish == nil ? "Original: \(item.original)" : item.original)
                                         .font(.footnote)
                                         .foregroundStyle(Tema.textoSuave)
                                 }
